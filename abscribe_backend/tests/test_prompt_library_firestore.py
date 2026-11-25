@@ -969,3 +969,43 @@ class TestTrees(_Base):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestExistingLegacyPrompts(_Base):
+    def legacy(self, doc_id="legacy-1", **overrides):
+        fields = lib._common_fields(_hint_payload())
+        fields.update(status=lib.STATUS_ACTIVE, dateCreated=_server_now(),
+                      liked_users=["first-reader"], parent_id=None, children_ids=[])
+        fields.update(overrides)
+        ref = self.client.collection("PromptHive").document("dev").collection("prompt_hints").document(doc_id)
+        ref.set(fields)
+        return ref
+
+    def test_existing_active_prompt_keeps_its_id_and_likes(self):
+        self.legacy()
+        items = lib.get_active_prompt_hints("sheet-A", None)
+        self.assertEqual([x["id"] for x in items], ["legacy-1"])
+        self.assertEqual(items[0]["likes"], 1)
+
+    def test_canonical_archive_shadows_active_legacy_duplicate(self):
+        legacy = self.legacy()
+        data = legacy.get().to_dict(); data["status"] = lib.STATUS_ARCHIVE
+        lib._prompt_hints(self.client, "dev").document("legacy-1").set(data)
+        self.assertEqual(lib.get_all_active_prompts("sheet-A"), [])
+
+    def test_like_and_archive_update_existing_location_without_copying(self):
+        ref = self.legacy()
+        lib.toggle_like_prompt_hint("legacy-1", "second-reader")
+        self.assertEqual(ref.get().to_dict()["likedUsers"], ["first-reader", "second-reader"])
+        lib.archive_with_admin("legacy-1")
+        self.assertEqual(ref.get().to_dict()["status"], lib.STATUS_ARCHIVE_ADMIN)
+        self.assertFalse(lib._prompt_hints(self.client, "dev").document("legacy-1").get().exists)
+
+    def test_new_commit_preserves_legacy_parent_and_children(self):
+        ref = self.legacy(children_ids=["existing-child"])
+        saved = lib.commit_prompt_hint(_hint_payload(parentId="legacy-1"))
+        self.assertFalse(saved.get("parentMissing", False))
+        self.assertEqual(ref.get().to_dict()["childrenIds"], ["existing-child", saved["id"]])
+        self.assertTrue(lib._prompt_hints(self.client, "dev").document(saved["id"]).get().exists)
+        self.assertEqual(ref.get().to_dict()["status"], lib.STATUS_ARCHIVE)
+        self.assertEqual([x["id"] for x in lib.trace_prompt(saved["id"])], ["legacy-1", saved["id"]])

@@ -5,6 +5,9 @@ Google service-account JSON in the existing API secret. Collections remain
 `PromptHive/dev/promptHints` and `scratchpadPromptHints`. Research logs remain
 in Firestore. Editable documents, recipes and feedback retain MongoDB on EBS.
 Existing Mongo prompt records are preserved, not automatically synchronized.
+Historical Firestore `prompt_hints` records remain readable/editable in place,
+with original IDs and canonical-record precedence; new prompts use `promptHints`.
+No bulk copy or new collection was introduced.
 The historical migration notes below describe earlier deployments.
 
 # Shared application storage on AWS

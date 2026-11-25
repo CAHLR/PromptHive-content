@@ -19,57 +19,89 @@ difficulty logs also stay in Firestore. The EC2 launcher reads the existing
 `GOOGLE_SERVICE_ACCOUNT_JSON` field from the API secret server-side; it never
 embeds credentials in the frontend or image. Editable documents, recipes and
 feedback retain MongoDB on EBS. Historical Mongo prompt records remain intact as
-an archive; this routing change neither imports nor deletes them.
+an archive; this routing change neither imports nor deletes them. Historical
+Firestore prompts in `prompt_hints` stay accessible with their original IDs.
 
-## Updating the existing GitHub Pages deployment
+## GitHub Pages launch
 
-Read-only GitHub verification on November 24 found this repository already public
-and Pages enabled from `gh-pages`. Its latest successful build was November 18,
-2026 (commit `f83a8c5ebf14455ed8b2a93cc1c87497d2037f0a`), before this local AWS
-integration. That existing site has not been replaced by this branch.
+The repository is already public; no visibility change is needed. The current
+CAHLR Pages site still uses the old `gh-pages` build, last built November 18,
+2026, before this AWS integration. It must not be described as the updated app.
 
-1. The repository is already public. Review the integration files before publishing
-   them; a fresh Git history does not sanitize copied files. No visibility change
-   is part of this integration.
-2. Commit, push, and review this integration branch before publishing its build.
-3. Configure this repository's Pages source to GitHub Actions when authorized.
-4. Manually run **Deploy frontend to GitHub Pages**. It builds with the existing
-   authenticated AWS origin and publishes only `frontend/build`.
-5. Verify the API and upload-bucket CORS allow `https://cahlr.github.io`, then test
-   sign-in, Sheets, generation, difficulty, shared saves, review images, and uploads
-   from `https://cahlr.github.io/PromptHive-content/`.
+1. Push and review `codex/aws-integration`, then merge the reviewed integration
+   into `CAHLR/PromptHive-content`'s `main` branch. Direct push currently returns
+   403 for `GilbertHarijanto`; a maintainer must grant Write access or merge a PR
+   from a fork.
+2. A repository administrator selects **Settings → Pages → Build and deployment
+   → Source → GitHub Actions**.
+3. In **Settings → Environments → github-pages**, allow deployments from `main`.
+   The inspected environment currently permits only `gh-pages`; leaving that
+   restriction would block the new workflow even after it is merged.
+4. From **Actions → Deploy frontend to GitHub Pages → Run workflow**, select
+   `main`. The manual workflow installs Node 22 dependencies, runs frontend
+   tests, builds with the existing HTTPS API bases, and publishes `frontend/build`.
+5. From `https://cahlr.github.io/PromptHive-content/`, sign in with an existing
+   instructor account and verify authoring, Sheets, shared saves, and material
+   review. Verify browser network requests go to the authenticated AWS origin.
+   Fresh paid generation/difficulty/PDF tests require bounded test approval.
 
-The workflow intentionally has no push trigger. Preparing it neither changes
-repository visibility nor deploys AWS/Pages. Any paid processing or publication
-still needs approval for concrete test targets. Existing instructor accounts remain
-server-side; the frontend never embeds passwords or AWS/model credentials.
+No AWS credentials or GitHub repository secrets are needed by this static
+frontend workflow. Its only public configuration is the existing API URL.
+API and upload POST CORS already allow `https://cahlr.github.io`, with localhost
+origins preserved. Publishing the frontend does not publish course documents.
+The workflow intentionally does not deploy on push. Existing author credentials
+and password hashes remain server-side; passwords are never embedded in the site.
 
-## Integration verification — November 24, 2026
+## AWS rollout and verification — November 24–25, 2026
 
-- 398 backend regression tests passed, including newer key-check/reasoning behavior;
-  7 actual Rasch-fit tests explicitly skipped because local Rscript is absent.
-  The built Linux worker then passed all 61 difficulty tests with networking
-  disabled, including real R/mirt fitting; no model calls were used.
-- 75 frontend tests, 66 bundled pipeline tests, and 25 deployment/storage fixture
-  tests passed. The Node 22 production build passed with direct AWS API bases.
-- Nine newer scoring/distribution implementation files remain byte-identical to
-  this snapshot's main branch. AWS migration code was merged at file level; no
-  original PromptHive Git history or private runtime archives were imported.
-- Local browser shows the single instructor sign-in screen. The local Vite proxy
-  returned the real AWS session response (signed out). Authenticated browser
-  workflows and paid model/PDF calls were not exercised during this integration.
-- Live read-only checks found the Pages-origin API preflight has no CORS allow
-  headers, and the upload bucket allows only localhost origins. Both need an
-  approved additive CORS update before Pages launch; no CORS changes were made.
-- Existing instructor accounts and stored records are preserved. All three
-  images have been rebuilt for the existing AWS deployment. Pages configuration
-  and push require repository permissions: the current GitHub identity reports
-  pull access only. The site must not be reported updated until its actual
-  deployment and authenticated checks succeed.
-- Read-only Firestore checks confirmed the existing `oatutor-askoski` project and
-  `PromptHive/dev`: 2 canonical prompts, 21 scratchpads and 6 legacy `prompt_hints`
-  records. The current library uses canonical collections; legacy records remain
-  untouched rather than silently copied or deleted.
+- Updated the existing Lambda `prompthive-dev-api`, Batch worker definition
+  `Definition-xT96uHNiyRzklWm9:3`, and Course Materials/shared EC2 service on
+  `i-02705a5ecb344aa10`. No host/volume replacement, new infrastructure, runtime
+  document publication, or OATutor Lambda update was performed.
+- Pinned image digests in the existing ECR repository:
+  - API: `sha256:f687e2a2eb63e22eb8254f5886f277e706525f5660ff5c87b17d64e13871fd5e`.
+  - Difficulty: `sha256:4eae60b4d47fa1887a17cda7a8c7c5ac4a63a98a90f40720e8f9f912f8d8ffeb`.
+  - Materials/shared: `sha256:b55fe27169427c736361dd5de52963f5bc0517b11ac47155e7d1891e7a6854a9`.
+- SQLite/configuration backups were preserved on EBS before restart. The existing
+  154 imported materials, one published material, author accounts, assignments,
+  and manifest/course-plan hashes remain unchanged. An inspected publication
+  journal was already verified and was retained.
+- 402 backend regression tests passed on macOS, with 7 R-dependent skips. The
+  built Linux worker passed all 61 difficulty tests, including actual R/mirt
+  fitting, with networking disabled. These suites overlap; counts are not additive.
+- 75 frontend tests, 66 pipeline tests, and 25 deployment/storage tests passed.
+  The production build passed under Node 22 with direct AWS API URLs.
+- 22 real authenticated HTTPS checks passed: Lambda health, approved-sheet reads,
+  catalog/material review, editable-document create/update/read/delete, Firestore
+  prompt/scratchpad persistence, historical prompt reads/lineage, anonymous denial
+  and untrusted-origin write denial. A temporary token for the existing admin was
+  revoked; only synthetic test records were deleted. Cleanup and unchanged
+  configuration hashes were verified. This is HTTP verification, not a completed
+  password-login/browser test from the new Pages site.
+- Both API and S3 Pages-origin preflights returned the expected allow headers.
+  Existing upload CORS rules were preserved. No upload objects were created.
+- Firestore remains the lab's `oatutor-askoski` project, `PromptHive/dev`. The
+  existing 2 canonical archived prompts, 21 scratchpads, and 6 legacy prompts
+  (2 active) remain in place. A compatibility lookup preserves access, IDs,
+  likes and lineage across the existing prompt collections; new prompts use
+  `promptHints`. Canonical records shadow duplicate legacy IDs, including
+  archived records, so archived prompts do not reappear. No bulk migration ran.
+- Newer scoring/distribution implementation files remain unchanged from this
+  snapshot's main branch. Original PromptHive/OATutor repositories were untouched.
+  Current-file credential-pattern and Docker-context checks passed; no private
+  Git history, credentials, document archives or node_modules were imported.
+- No fresh OpenAI/BDA processing, live scoring model calls, or course-document
+  publication was performed in this rollout. Actual Pages deployment and its
+  authenticated browser acceptance checks remain pending GitHub permissions.
+
+The repeatable operator HTTPS check is `aws/shared/smoke_https.py`. Run it inside
+an existing configured materials container using SSM, not as a public endpoint.
+It uses the existing admin (override `PROMPTHIVE_TEST_ADMIN_EMAIL` if needed),
+creates a 15-minute bearer token, verifies real HTTPS behavior, and revokes that
+exact token in a finally block. Only uniquely tagged synthetic document/prompt
+records are created and removed. It never resets a password or grants a role.
+Receipts remain private on EBS. The older `aws/shared/smoke.py` is an in-process
+historical backup/recovery fixture check, not proof of browser authentication.
 
 ## Historical local/server deployment notes
 
