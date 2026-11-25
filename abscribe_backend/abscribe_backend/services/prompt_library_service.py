@@ -9,7 +9,7 @@ from abscribe_backend.models.prompt_hint_scratchpad import ScratchpadPromptHint
 
 def commit_prompt_hint(json: dict) -> dict:
     prompt_hint = PromptHint.from_json(json)
-    if not prompt_hint.user_messages:
+    if not prompt_hint.user_messages or not any(message.content and message.content.strip() for message in prompt_hint.user_messages):
         raise ValueError("please provide non empty user messages")
     if not prompt_hint.user_id:
         raise ValueError("no user-id provided")
@@ -60,8 +60,7 @@ def get_active_prompt_hints(spreadsheet_id: str, lesson_name: str) -> list[Promp
         result = [prompt_hint.to_json() for prompt_hint in prompt_hints]
         return result
     except Exception as e:
-        print(f"An error occurred: {e}")
-        return []
+        raise
 
 def toggle_like_prompt_hint(prompt_id: int, user_id: str) -> None:
     prompt_hint: PromptHint = PromptHint.objects(id=prompt_id).get()
@@ -110,8 +109,7 @@ def get_all_active_prompts(spreadsheet_id: str):
         return result
     except Exception as e:
         # Log the error or handle it as needed
-        print(f"An error occurred: {e}")
-        return []
+        raise
 
 def commit_scratchpad_prompt_hint(json: dict) -> dict:
     prompt_hint_scratchpad = ScratchpadPromptHint.from_json(json)

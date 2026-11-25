@@ -1,3 +1,4 @@
+import { authHeaders as apiHeaders, rememberSession } from '../../services/instructorAuth.mjs';
 import React, { useRef, useState, useEffect } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 
@@ -8,16 +9,13 @@ import Col from "react-bootstrap/Col";
 import Spinner from "react-bootstrap/Spinner";
 
 import { Editor as TinyEditor } from "@tinymce/tinymce-react";
+import { tinyMceContentStyles } from "../../utilities/tinyMceLocal";
 import useLLM from "usellm";
 import parse from "html-react-parser";
 import { fetchEventSource } from "@microsoft/fetch-event-source";
 import PlaceHolder from "../../resources/placeHolderImg.png";
 import { ButtonGroup } from "react-bootstrap";
-import { API_BASE_URL } from "../../config";
-import {
-  apiHeaders,
-  handleAccessCodeUnauthorized,
-} from "../../utilities/apiHeaders";
+import { SHORT_API_BASE_URL } from "../../config";
 
 export default function Editor() {
   //     {
@@ -349,7 +347,7 @@ export default function Editor() {
           console.log(`PromptText before streaming: ${promptText}`);
           // Set up an SSE Receiver, to prepare to get the stream.
           setLlmStreaming(true);
-          await fetchEventSource(`${API_BASE_URL}/chatGPT/chat`, {
+          await fetchEventSource(`${SHORT_API_BASE_URL}/chatGPT/chat`, {
             method: "POST",
             headers: {
               "Content-Type": "application/json",
@@ -361,8 +359,8 @@ export default function Editor() {
             openWhenHidden: true, // Keep the stream going even if the document gets hidden for a second.
             async onopen(response) {
               if (response.status === 401) {
-                handleAccessCodeUnauthorized();
-                throw new Error("Access code incorrect");
+                rememberSession({authenticated:false});
+                throw new Error("Sign in with your instructor account.");
               }
             },
             onmessage(message) {
@@ -533,7 +531,7 @@ export default function Editor() {
             <TinyEditor
               ref={editorRef}
               disabled={llmStreaming && llmContinue}
-              apiKey={import.meta.env.VITE_TINYMCE}
+
               initialValue={""}
               // recipes={recipes}
               // createVersion={createVersion}
@@ -556,10 +554,10 @@ export default function Editor() {
                 inline_boundaries_selector:
                   "a[href],code,b,i,strong,em,span[id]",
                 resize: false,
-                content_css: "document",
+                content_css: false,
                 toolbar_mode: "sliding",
                 menubar: true,
-                skin: "borderless",
+                skin: false,
                 height: "100%",
                 plugins: [
                   "code",
@@ -853,7 +851,7 @@ export default function Editor() {
                   });
                 },
 
-                content_style:
+                content_style: tinyMceContentStyles + "\n" +
                   ".chunk {padding: 2px 0px; border: 1px solid #2276d2; border-radius: 5px;} #llmresult { color:#D7D7D7 } ",
                 //p.llmparagraph { border: 0px solid; background-color: #fafaf7; padding: 2px 5px; margin: 2px 2px; border-radius: 5px;}",
               }}

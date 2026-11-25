@@ -157,7 +157,12 @@ def main():
                 print("Runtime configuration sync unavailable: " + str(error), flush=True)
             last_sync = time.monotonic()
         store.heartbeat()
-        claimed = store.claim()
+        # A newly restored host starts with both switches off. Keep queued jobs
+        # intact rather than claiming them and failing for disabled processing.
+        queues = tuple(state for state, flag in (("queued", "COURSE_MATERIALS_PROCESSING_ENABLED"),
+                                                ("publish_queued", "COURSE_MATERIALS_PUBLISH_ENABLED"))
+                       if os.environ.get(flag) == "1")
+        claimed = store.claim(queues)
         if claimed:
             run_job(store, *claimed)
         else:

@@ -154,7 +154,8 @@ class FakeQuery:
             field, op, value = f.field_path, f.op_string, f.value
         else:  # positional form
             field, op, value = args
-        assert op == "=="
+        # Current Firestore SDK converts equality-to-None into IS_NULL (3).
+        assert op in ("==", 3) if value is None else op == "=="
         return FakeQuery(self._collection, self._filters + [(field, value)])
 
     def stream(self, **kwargs):

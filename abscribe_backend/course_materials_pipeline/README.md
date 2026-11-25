@@ -30,5 +30,3 @@ compiled files, then the merged manifest, then coursePlans last, verifies local
 artifact and shared configuration hashes, and returns the existing receipt.
 Conditional writes and baseline hashes reject newer remote configuration. Pending
 journals prevent baseline refresh and remain available for normal reconciliation.
-
-See the repository's COURSE_MATERIALS.md for startup, environment and recovery.

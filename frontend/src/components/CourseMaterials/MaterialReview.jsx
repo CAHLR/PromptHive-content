@@ -2,6 +2,39 @@ import React, { useEffect, useRef, useState } from "react";
 import { Alert, Button, Form, Modal, Spinner } from "react-bootstrap";
 import { publishMaterial, reconcileMaterial, reviewAgainMaterial, reviewAssetUrl, reviewDownloadUrl, getReview, getReviewNotes, updateAssignments } from "../../services/courseMaterialsService";
 import LessonPicker from "./LessonPicker";
+import {authenticatedFetch} from '../../services/instructorAuth.mjs';
+
+async function downloadProtected(url, name) {
+  const response = await authenticatedFetch(url);
+  if (!response.ok) throw new Error(response.status === 401 ? 'Sign in to download this file.' : 'File download failed. Try again.');
+  const blob = URL.createObjectURL(await response.blob());
+  const link = document.createElement('a'); link.href = blob; link.download = name; link.click();
+  setTimeout(() => URL.revokeObjectURL(blob), 1000);
+}
+
+function ProtectedAsset({url}) {
+  const [src, setSrc] = useState(null), [error, setError] = useState('');
+  const container = useRef(null), [visible, setVisible] = useState(false);
+  useEffect(() => {
+    if (typeof IntersectionObserver === 'undefined') {setVisible(true); return;}
+    const observer = new IntersectionObserver(entries => {
+      if (entries.some(entry => entry.isIntersecting)) {setVisible(true); observer.disconnect();}
+    }, {rootMargin:'200px'});
+    observer.observe(container.current); return () => observer.disconnect();
+  }, []);
+  useEffect(() => {
+    if (!visible) return;
+    const controller = new AbortController(); let blob;
+    setSrc(null); setError('');
+    authenticatedFetch(url, {signal:controller.signal}).then(async response => {
+      if (!response.ok) throw new Error(response.status === 401 ? 'Sign in to view this source asset.' : 'Source asset could not be loaded.');
+      const data = await response.blob();
+      if (!controller.signal.aborted) { blob = URL.createObjectURL(data); setSrc(blob); }
+    }).catch(error => {if (error.name !== 'AbortError') setError(error.message);});
+    return () => {controller.abort(); if (blob) URL.revokeObjectURL(blob);};
+  }, [url, visible]);
+  return <div ref={container}>{error ? <p role="alert">{error}</p> : src ? <img loading="lazy" className="cm-review-asset" alt="Extracted source asset" src={src} /> : <p role="status">Loading source asset…</p>}</div>;
+}
 
 export default function MaterialReview({ material, courses, capabilities, onClose, onUpdated }) {
   const [review, setReview] = useState(null), [error, setError] = useState("");
@@ -13,7 +46,7 @@ export default function MaterialReview({ material, courses, capabilities, onClos
   const version = useRef(null);
   const course = material.newCourse ? { name: material.newCourse.courseName, lessons: material.newCourse.lessons } : courses.find((c) => c.id === material.courseId);
   const assignmentsKey = JSON.stringify(material.lessonIds);
-  const frozen = material.publicationRecovery || ["uploading", "queued", "extracting", "compiling", "validating", "publish_queued", "publishing", "publication_uncertain", "published"].includes(material.status);
+  const frozen = material.imported || material.publicationRecovery || ["uploading", "queued", "extracting", "compiling", "validating", "publish_queued", "publishing", "publication_uncertain", "published"].includes(material.status);
   useEffect(() => { setReviewed(false); setLessons(material.lessonIds); }, [assignmentsKey]);
   useEffect(() => {
     const controller = new AbortController();
@@ -57,6 +90,10 @@ export default function MaterialReview({ material, courses, capabilities, onClos
       {material.error && <Alert variant="warning">{material.error}</Alert>}
       {material.publicationRecovery && material.status !== "published" && <Alert variant="info">Publication recovery owns this content and its original assignments. Use Reconcile publication to verify or finish that exact approved version. Assignment edits and reapproval are locked. If a conflict persists, the operator must inspect the saved journal; do not delete it.</Alert>}
       {material.newCourse && material.status !== "published" && <Alert variant="info">Pending course: publishing also creates {material.courseName}, its lessons, and course Office Hours.</Alert>}
+      {material.imported && <Alert variant="info">Imported from existing CLI files. This is a read-only snapshot, not a new approval or publication.
+        {material.runtimeReference?.manifestMatchesLocal === false && <p>Manifest metadata differs from runtime.</p>}
+        {material.runtimeReference?.status === "reference_found" ? <p>Runtime JSON identity verified; {material.runtimeReference.boundLessonCount} lesson bindings found. {material.runtimeReference.compiledMatchesLocal ? "Compiled content matches this snapshot." : "This local compiled version differs from runtime."} Runtime assets have not been verified by this import.</p> : <p>Runtime availability has not been verified. No publication was performed.</p>}
+      </Alert>}
       <LessonPicker course={course} selected={lessons} onChange={setLessons} disabled={busy || frozen} id="review-lessons" />
       <Button size="sm" variant="outline-primary" disabled={busy || frozen || !changed} onClick={() => action("assign")}>Save assignments</Button>
       {loading && <p role="status"><Spinner size="sm" animation="border" /> Loading review page…</p>}
@@ -76,7 +113,7 @@ export default function MaterialReview({ material, courses, capabilities, onClos
         <ReadableContent items={review.items} materialId={material.id} />
         <div className="cm-review-pagination"><Button size="sm" variant="outline-primary" disabled={!back.length} onClick={() => {setCursor(back[back.length - 1]); setBack(back.slice(0, -1));}}>Previous page</Button><span>Page {back.length + 1}</span><Button size="sm" variant="outline-primary" disabled={review.nextCursor === null} onClick={() => {setBack([...back, cursor]); setCursor(review.nextCursor);}}>Next page</Button></div>
         <Button variant="link" size="sm" aria-expanded={advancedOpen} onClick={() => setAdvancedOpen(!advancedOpen)}>{advancedOpen ? "Close advanced JSON" : "Open advanced JSON"}</Button>
-        {advancedOpen && <section><p>Raw fragments for this page only. Download the full immutable compiled JSON separately.</p><a href={reviewDownloadUrl(material.id, review.version)}>Download full compiled JSON</a>{advanced ? <pre>{JSON.stringify(advanced, null, 2)}</pre> : <p role="status">Loading advanced page…</p>}</section>}
+        {advancedOpen && <section><p>Raw fragments for this page only. Download the full immutable compiled JSON separately.</p><Button variant="link" onClick={() => downloadProtected(reviewDownloadUrl(material.id, review.version), `${material.id}.json`).catch(error => setError(error.message))}>Download full compiled JSON</Button>{advanced ? <pre>{JSON.stringify(advanced, null, 2)}</pre> : <p role="status">Loading advanced page…</p>}</section>}
         {!frozen && ["awaiting_review", "ready_to_publish"].includes(material.status) && <Form.Check id="material-reviewed" checked={reviewed} onChange={(e) => setReviewed(e.target.checked)} label="I reviewed the complete extraction, warnings, and assignments for educational accuracy." />}
       </>}
       {review && !frozen && <Alert variant="warning">Publishing makes this material available to Oski in the selected lessons and their course Office Hours. Configuration caches may take several minutes to refresh.</Alert>}
@@ -106,10 +143,15 @@ export function ReadableContent({items = [], materialId}) {
   }
   return <section aria-label="Review page">{groups.map((group, index) => <article className="cm-learning-object" key={`${group.label}-${index}`}>
     <h6>{group.label}</h6>
-    {group.items.map(item => item.asset && materialId ? <figure key={item.id}>{/\.(png|jpe?g|webp|gif)$/i.test(item.asset) && <img loading="lazy" className="cm-review-asset" alt="Extracted source asset" src={reviewAssetUrl(materialId, item.asset)} />}<a href={reviewAssetUrl(materialId, item.asset)} target="_blank" rel="noreferrer">Open source asset</a></figure> : <p className="cm-content-text" key={item.id}>{item.text}</p>)}
+    {group.items.map(item => item.asset && materialId ? <figure key={item.id}>{/\.(png|jpe?g|webp|gif)$/i.test(item.asset) && <ProtectedAsset url={reviewAssetUrl(materialId, item.asset)} />}<AssetDownload url={reviewAssetUrl(materialId, item.asset)} name={item.asset.split('/').pop()} /></figure> : <p className="cm-content-text" key={item.id}>{item.text}</p>)}
   </article>)}
   {technical.length > 0 && <details className="cm-technical-content"><summary>Reference details ({technical.length} fields)</summary>{technical.map(item => <div key={item.id}><strong>{item.path.split(".").pop().replaceAll("_", " ")}</strong><span>{item.text}</span></div>)}</details>}
   </section>;
+}
+
+function AssetDownload({url, name}) {
+  const [error, setError] = useState('');
+  return <><Button variant="link" onClick={() => {setError(''); downloadProtected(url, name).catch(error => setError(error.message));}}>Download source asset</Button>{error && <p role="alert">{error}</p>}</>;
 }
 
 function contentLabel(path = "") {

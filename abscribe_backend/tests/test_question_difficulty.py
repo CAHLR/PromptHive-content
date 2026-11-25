@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import shutil
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -18,6 +19,7 @@ from abscribe_backend.services.question_difficulty.difficulty_service import (
     CALIBRATION_CALIBRATED,
     CALIBRATION_INSUFFICIENT,
     DEFAULT_EXISTING_SCORE_TEMPERATURE,
+    DEFAULT_N_RESPONDENTS,
     FREE_RASCH_INSUFFICIENT_MESSAGE,
     SATURATION_FALLBACK_NO_RASCH,
     SATURATION_LOW_CONFIDENCE,
@@ -204,7 +206,7 @@ class TestDifficultyFilterControls(unittest.TestCase):
         self.assertEqual(resolved["max_logit"], 1.0)
         self.assertEqual(resolved["max_count"], 3)
         self.assertFalse(resolved["include_unscored"])
-        self.assertEqual(resolved["n_respondents"], 150)
+        self.assertEqual(resolved["n_respondents"], DEFAULT_N_RESPONDENTS)
 
     def test_resolve_difficulty_filter_n_respondents_override(self):
         resolved = resolve_difficulty_filter(
@@ -369,6 +371,7 @@ class TestVarianceGuard(unittest.TestCase):
     @patch(
         "abscribe_backend.services.question_difficulty.difficulty_service.generate_responses_async_bounded"
     )
+    @unittest.skipUnless(shutil.which("Rscript"), "Rscript with mirt is required for real Rasch calibration")
     def test_auto_calibration_returns_logit_with_mock_responses(
         self, mock_generate: unittest.mock.MagicMock
     ):
@@ -420,6 +423,7 @@ class TestSaturationRecovery(unittest.TestCase):
     @patch(
         "abscribe_backend.services.question_difficulty.difficulty_service.generate_responses_async_bounded"
     )
+    @unittest.skipUnless(shutil.which("Rscript"), "Rscript with mirt is required for real Rasch calibration")
     def test_all_correct_saturated_recovery_easy_end(
         self, mock_generate: unittest.mock.MagicMock
     ):
@@ -464,6 +468,7 @@ class TestSaturationRecovery(unittest.TestCase):
     @patch(
         "abscribe_backend.services.question_difficulty.difficulty_service.generate_responses_async_bounded"
     )
+    @unittest.skipUnless(shutil.which("Rscript"), "Rscript with mirt is required for real Rasch calibration")
     def test_all_wrong_saturated_recovery_hard_end(
         self, mock_generate: unittest.mock.MagicMock
     ):
@@ -500,6 +505,7 @@ class TestSaturationRecovery(unittest.TestCase):
     @patch(
         "abscribe_backend.services.question_difficulty.difficulty_service.generate_responses_async_bounded"
     )
+    @unittest.skipUnless(shutil.which("Rscript"), "Rscript with mirt is required for real Rasch calibration")
     def test_score_existing_questions_uses_saturation_recovery(
         self, mock_generate: unittest.mock.MagicMock
     ):
@@ -532,6 +538,7 @@ class TestSaturationRecovery(unittest.TestCase):
     @patch(
         "abscribe_backend.services.question_difficulty.difficulty_service.generate_responses_async_bounded"
     )
+    @unittest.skipUnless(shutil.which("Rscript"), "Rscript with mirt is required for real Rasch calibration")
     def test_mixed_variance_saturated_and_informative_differ(
         self, mock_generate: unittest.mock.MagicMock
     ):
@@ -1071,6 +1078,7 @@ class TestFipcRasch(unittest.TestCase):
     def test_anchor_bundle_loads(self):
         self.assertGreaterEqual(len(self.bundle["informative_item_ids"]), 3)
 
+    @unittest.skipUnless(shutil.which("Rscript"), "Rscript with mirt is required for real Rasch calibration")
     def test_fipc_estimates_new_item(self):
         anchor_items = self.bundle["items"]
         anchor_resp = self.bundle["responses"]
@@ -1119,6 +1127,7 @@ class TestFipcRasch(unittest.TestCase):
         self.assertIn(new_id, lookup)
         self.assertIsNotNone(lookup[new_id]["difficulty_logit"])
 
+    @unittest.skipUnless(shutil.which("Rscript"), "Rscript with mirt is required for real Rasch calibration")
     def test_holdout_anchor_recovery(self):
         """Hold one anchor out of fixed set; estimated logit should be near known value."""
         anchor_items = self.bundle["items"]

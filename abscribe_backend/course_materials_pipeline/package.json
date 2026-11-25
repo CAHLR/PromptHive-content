@@ -12,7 +12,7 @@
     "embed-docs": "node scripts/embed-documents.mjs",
     "publish-docs": "node scripts/publish-docs.mjs",
     "sync-config": "node scripts/sync-runtime-config.mjs",
-    "test": "node --test scripts/test-course-materials-cli.mjs scripts/test-local-pipeline.mjs"
+    "test": "node --test scripts/test-course-materials-cli.mjs scripts/test-local-pipeline.mjs scripts/test-reading-context.mjs"
   },
   "dependencies": {
     "@aws-sdk/client-bedrock-data-automation-runtime": "^3.1101.0",

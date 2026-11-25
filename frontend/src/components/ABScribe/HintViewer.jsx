@@ -1,4 +1,6 @@
 import React, { useState, useEffect } from "react";
+import { SHARED_API_BASE_URL } from "../../config";
+import {authHeaders} from '../../services/instructorAuth.mjs';
 import { ToastContainer, toast } from "react-toastify";
 import "react-toastify/dist/ReactToastify.css";
 
@@ -256,6 +258,19 @@ export default function HintViewer() {
       `user_${generateRandomString(5)}`
     )
   );
+
+  useEffect(() => {
+    if (!SHARED_API_BASE_URL) return;
+    const controller = new AbortController();
+    fetch(`${SHARED_API_BASE_URL}/identity`, {credentials: "include", signal: controller.signal, headers: authHeaders()})
+      .then(async response => {
+        if (!response.ok) throw new Error("Sign in on Course materials to use shared saves.");
+        return response.json();
+      })
+      .then(actor => setUserId(actor.userId))
+      .catch(error => { if (error.name !== "AbortError") toast.error(error.message, {toastId: "shared-sign-in"}); });
+    return () => controller.abort();
+  }, []);
 
   const [showSettings, setShowSettings] = useState(
     loadStateFromLocalStorage(LOCAL_STORAGE_KEYS.showSettings, false)
@@ -523,12 +538,9 @@ export default function HintViewer() {
     setMessageHistory([...messageHistory, newEntry]);
   };
 
-  // ``linkMeta`` (optional) carries the logging-link fields for this save:
-  // userPromptText, userPromptHash, generationRunId. It is merged into the
-  // outgoing payload only; the messageHistory entry is not mutated beyond
-  // what already happens below.
-  const commitMessageEntryToLibrary = async (messageIndex, linkMeta = {}) => {
-    const messageEntry = messageHistory[messageIndex];
+  // Preserve current scratch-pad text and the generation/logging link on save.
+  const commitMessageEntryToLibrary = async (messageIndex, latestUserMessages, linkMeta = {}) => {
+    const messageEntry = { ...messageHistory[messageIndex], ...(latestUserMessages ? {userMessages: latestUserMessages} : {}) };
     const selectedSheetIndex = sheetInfo.selectedSheetTitleIndexes[0];
     const selectedSheetTitle = sheetInfo.sheetTitles[selectedSheetIndex];
     const payload = {
@@ -1991,6 +2003,8 @@ export default function HintViewer() {
                   {sheetInfoLoaded() ? (
                     <>
                       <PromptEditor
+                        loggingContext={{userId, userName: generateNameFromSeed(userId), spreadsheetId: sheetId,
+                          lessonName: libraryTabKey === 'textbook' ? null : sheetInfo.sheetTitles[sheetInfo.selectedSheetTitleIndexes[0]]}}
                         libraryTabKey={libraryTabKey}
                         userId={userId}
                         checkedTitleIndexes={

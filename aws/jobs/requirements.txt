@@ -1,0 +1,5 @@
+-r ../api/requirements.txt
+numpy>=2,<3
+pandas>=2.2,<3
+sympy>=1.13,<2
+tqdm>=4.66,<5

@@ -1,0 +1,445 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: Single-host PromptHive Course Materials. Private SSM access, retained EBS, existing pipeline and S3 layouts.
+Parameters:
+  ShortApiUrl:
+    Type: String
+    Default: ''
+    AllowedPattern: '^$|^https://[a-z0-9]+\.lambda-url\.us-west-[12]\.on\.aws/$'
+  ShortApiArn:
+    Type: String
+    Default: ''
+    AllowedPattern: '^$|^arn:aws:lambda:us-west-[12]:[0-9]{12}:function:[a-zA-Z0-9_-]+$'
+  HttpBind:
+    Type: String
+    Default: '127.0.0.1:8082'
+    AllowedValues: ['127.0.0.1:8082', '0.0.0.0:8082']
+    Description: Use non-loopback only with the reviewed private-origin ingress stack.
+  ImageUri:
+    Type: String
+    AllowedPattern: '^[0-9]{12}\.dkr\.ecr\.[a-z0-9-]+\.amazonaws\.com/[a-z0-9/_-]+@sha256:[a-f0-9]{64}$'
+  ApiSecretArn:
+    Type: String
+    AllowedPattern: '^arn:aws:secretsmanager:[a-z0-9-]+:[0-9]{12}:secret:[a-zA-Z0-9/_+=.@-]+$'
+  MaterialsSecretArn:
+    Type: String
+    Default: ''
+    Description: Optional existing session secret; otherwise generate a retained session key without modifying the API secret.
+    AllowedPattern: '^$|^arn:aws:secretsmanager:[a-z0-9-]+:[0-9]{12}:secret:[a-zA-Z0-9/_+=.@-]+$'
+  SharedEnabled:
+    Type: String
+    Default: '0'
+    AllowedValues: ['0', '1']
+  DatabaseSecretArn:
+    Type: String
+    Default: ''
+    AllowedPattern: '^$|^arn:aws:secretsmanager:[a-z0-9-]+:[0-9]{12}:secret:[a-zA-Z0-9/_+=.@-]+$'
+  SharedBackupBucket:
+    Type: String
+    Default: ''
+    AllowedPattern: '^$|^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$'
+  MongoImageUri:
+    Type: String
+    Default: ''
+    AllowedPattern: '^$|^[0-9]{12}\.dkr\.ecr\.[a-z0-9-]+\.amazonaws\.com/[a-z0-9/_-]+@sha256:[a-f0-9]{64}$'
+  InstanceType:
+    Type: String
+    Default: t3.medium
+    AllowedValues: [t3.small, t3.medium]
+  AmiId:
+    Type: AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>
+    Default: /aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64
+  PinnedAmiId:
+    Type: String
+    Default: ''
+    AllowedPattern: '^$|^ami-[a-f0-9]+$'
+    Description: Pin the running host's AMI during application-only updates to avoid replacement from a changed SSM latest value.
+  DataVolumeGiB:
+    Type: Number
+    Default: 100
+    MinValue: 20
+  ExistingDataVolumeId:
+    Type: String
+    Default: ''
+    AllowedPattern: '^$|^vol-[a-f0-9]+$'
+    Description: Optional retained volume in the selected AZ. Stop old host and detach it before recovery; never attach two writers.
+  AvailabilityZone:
+    Type: AWS::EC2::AvailabilityZone::Name
+  InitializeNewVolume:
+    Type: String
+    Default: 'false'
+    AllowedValues: ['true', 'false']
+    Description: Explicitly allow formatting a new, blank stack-owned volume. Existing volumes are never formatted.
+  UploadBucket:
+    Type: String
+    AllowedPattern: '^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$'
+  StagingBucket:
+    Type: String
+    AllowedPattern: '^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$'
+  UploadRegion:
+    Type: String
+    Default: us-west-2
+  CompileRegion:
+    Type: String
+    Default: us-west-2
+  RuntimeBucket:
+    Type: String
+    AllowedPattern: '^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$'
+  RuntimeRegion:
+    Type: String
+    Default: us-west-1
+  RuntimePrefix:
+    Type: String
+    Default: documents
+    AllowedPattern: '^[a-zA-Z0-9/_-]+$'
+  BdaProjectArn:
+    Type: String
+    AllowedPattern: '^arn:aws:bedrock:[a-z0-9-]+:[0-9]{12}:data-automation-project/[a-zA-Z0-9-]+$'
+  BdaProfileArn:
+    Type: String
+    AllowedPattern: '^arn:aws:bedrock:[a-z0-9-]+:[0-9]{12}:data-automation-profile/[a-zA-Z0-9.-]+$'
+  ProcessingEnabled:
+    Type: String
+    Default: '0'
+    AllowedValues: ['0', '1']
+  PublishingEnabled:
+    Type: String
+    Default: '0'
+    AllowedValues: ['0', '1']
+Rules:
+  GatewayPrerequisites:
+    Assertions:
+      - Assert: !Or
+          - !And [!Equals [!Ref ShortApiUrl, ''], !Equals [!Ref ShortApiArn, '']]
+          - !And [!Not [!Equals [!Ref ShortApiUrl, '']], !Not [!Equals [!Ref ShortApiArn, '']]]
+        AssertDescription: Configure both the short API URL and its exact function ARN, or neither.
+  SharedPrerequisites:
+    RuleCondition: !Equals [!Ref SharedEnabled, '1']
+    Assertions:
+      - Assert: !Not [!Equals [!Ref DatabaseSecretArn, '']]
+        AssertDescription: Shared storage requires its database secret ARN.
+      - Assert: !Not [!Equals [!Ref MongoImageUri, '']]
+        AssertDescription: Shared storage requires a pinned Mongo image URI.
+Conditions:
+  PinnedAmi: !Not [!Equals [!Ref PinnedAmiId, '']]
+  PrivateIngress: !Equals [!Ref HttpBind, '0.0.0.0:8082']
+  GatewayEnabled: !Not [!Equals [!Ref ShortApiArn, '']]
+  SharedBackups: !And [!Equals [!Ref SharedEnabled, '1'], !Not [!Equals [!Ref SharedBackupBucket, '']]]
+  SharedStorage: !Equals [!Ref SharedEnabled, '1']
+  NewVolume: !Equals [!Ref ExistingDataVolumeId, '']
+  CanInitialize: !And [!Condition NewVolume, !Equals [!Ref InitializeNewVolume, 'true']]
+  NewSessionSecret: !Equals [!Ref MaterialsSecretArn, '']
+Resources:
+  SessionSecret:
+    Condition: NewSessionSecret
+    Type: AWS::SecretsManager::Secret
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      Name: !Sub '${AWS::StackName}/session'
+      GenerateSecretString:
+        SecretStringTemplate: '{}'
+        GenerateStringKey: COURSE_MATERIALS_SECRET_KEY
+        PasswordLength: 64
+        ExcludePunctuation: true
+  Vpc:
+    Type: AWS::EC2::VPC
+    Properties: {CidrBlock: 10.77.0.0/24, EnableDnsSupport: true, EnableDnsHostnames: true}
+  Gateway:
+    Type: AWS::EC2::InternetGateway
+  GatewayAttachment:
+    Type: AWS::EC2::VPCGatewayAttachment
+    Properties: {VpcId: !Ref Vpc, InternetGatewayId: !Ref Gateway}
+  Subnet:
+    Type: AWS::EC2::Subnet
+    Properties: {VpcId: !Ref Vpc, CidrBlock: 10.77.0.0/25, AvailabilityZone: !Ref AvailabilityZone, MapPublicIpOnLaunch: true}
+  RouteTable:
+    Type: AWS::EC2::RouteTable
+    Properties: {VpcId: !Ref Vpc}
+  Route:
+    Type: AWS::EC2::Route
+    DependsOn: GatewayAttachment
+    Properties: {RouteTableId: !Ref RouteTable, DestinationCidrBlock: 0.0.0.0/0, GatewayId: !Ref Gateway}
+  SubnetRoute:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties: {SubnetId: !Ref Subnet, RouteTableId: !Ref RouteTable}
+  SecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: No inbound ports; HTTPS egress for SSM, ECR, S3, BDA and compiler.
+      VpcId: !Ref Vpc
+      SecurityGroupEgress:
+        - {IpProtocol: tcp, FromPort: 443, ToPort: 443, CidrIp: 0.0.0.0/0}
+  Logs:
+    Type: AWS::Logs::LogGroup
+    Properties: {RetentionInDays: 14}
+  Data:
+    Condition: NewVolume
+    Type: AWS::EC2::Volume
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      AvailabilityZone: !Ref AvailabilityZone
+      Encrypted: true
+      VolumeType: gp3
+      Size: !Ref DataVolumeGiB
+      Tags: [{Key: Project, Value: PromptHive}, {Key: Purpose, Value: CourseMaterials}]
+  Role:
+    # The optional empty ARN is excluded when SharedStorage is false. Rules above
+    # reject an empty ARN when enabled; cfn-lint cannot infer that relationship.
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement: [{Effect: Allow, Principal: {Service: ec2.amazonaws.com}, Action: 'sts:AssumeRole'}]
+      ManagedPolicyArns: [!Sub 'arn:${AWS::Partition}:iam::aws:policy/AmazonSSMManagedInstanceCore']
+      Policies:
+        - PolicyName: MaterialsExistingResources
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - !If
+                - GatewayEnabled
+                - Effect: Allow
+                  Action: 'lambda:InvokeFunctionUrl'
+                  Resource: !Ref ShortApiArn
+                  Condition: {StringEquals: {'lambda:FunctionUrlAuthType': AWS_IAM}}
+                - !Ref AWS::NoValue
+              - !If
+                - GatewayEnabled
+                - Effect: Allow
+                  Action: 'lambda:InvokeFunction'
+                  Resource: !Ref ShortApiArn
+                  Condition: {Bool: {'lambda:InvokedViaFunctionUrl': 'true'}}
+                - !Ref AWS::NoValue
+              - Effect: Allow
+                Action: 'secretsmanager:GetSecretValue'
+                Resource: [!Ref ApiSecretArn, !If [NewSessionSecret, !Ref SessionSecret, !Ref MaterialsSecretArn], !If [SharedStorage, !Ref DatabaseSecretArn, !Ref ApiSecretArn]]
+              - !If
+                - SharedBackups
+                - Effect: Allow
+                  Action: ['s3:PutObject','s3:GetObject','s3:AbortMultipartUpload']
+                  Resource: !Sub 'arn:${AWS::Partition}:s3:::${SharedBackupBucket}/shared-backups/*'
+                - !Ref AWS::NoValue
+              - Effect: Allow
+                Action: 'ecr:GetAuthorizationToken'
+                Resource: '*'
+              - Effect: Allow
+                Action: ['ecr:BatchGetImage', 'ecr:GetDownloadUrlForLayer', 'ecr:BatchCheckLayerAvailability']
+                Resource: !Sub 'arn:${AWS::Partition}:ecr:${AWS::Region}:${AWS::AccountId}:repository/prompthive*'
+              - Effect: Allow
+                Action: ['logs:CreateLogStream', 'logs:PutLogEvents']
+                Resource: !GetAtt Logs.Arn
+              - Effect: Allow
+                Action: ['s3:GetBucketLocation', 's3:ListBucket']
+                Resource: [!Sub 'arn:${AWS::Partition}:s3:::${UploadBucket}', !Sub 'arn:${AWS::Partition}:s3:::${StagingBucket}', !Sub 'arn:${AWS::Partition}:s3:::${RuntimeBucket}']
+              - Effect: Allow
+                Action: ['s3:GetObject', 's3:PutObject']
+                Resource: [!Sub 'arn:${AWS::Partition}:s3:::${UploadBucket}/prompthive/uploads/*', !Sub 'arn:${AWS::Partition}:s3:::${StagingBucket}/bda-temp/*', !Sub 'arn:${AWS::Partition}:s3:::${RuntimeBucket}/${RuntimePrefix}/*']
+              - Effect: Allow
+                Action: 's3:DeleteObject'
+                Resource: !Sub 'arn:${AWS::Partition}:s3:::${StagingBucket}/bda-temp/*'
+              - Effect: Allow
+                Action: ['bedrock:InvokeDataAutomationAsync']
+                # The existing US BDA profile needs authorization in its routing regions.
+                Resource:
+                  - !Ref BdaProjectArn
+                  - !Ref BdaProfileArn
+                  - !Sub 'arn:${AWS::Partition}:bedrock:us-east-1:${AWS::AccountId}:data-automation-profile/us.data-automation-v1'
+                  - !Sub 'arn:${AWS::Partition}:bedrock:us-east-2:${AWS::AccountId}:data-automation-profile/us.data-automation-v1'
+                  - !Sub 'arn:${AWS::Partition}:bedrock:us-west-1:${AWS::AccountId}:data-automation-profile/us.data-automation-v1'
+                  - !Sub 'arn:${AWS::Partition}:bedrock:us-west-2:${AWS::AccountId}:data-automation-profile/us.data-automation-v1'
+              - Effect: Allow
+                Action: ['bedrock:GetDataAutomationStatus']
+                Resource: '*'
+  Profile:
+    Type: AWS::IAM::InstanceProfile
+    Properties: {Roles: [!Ref Role]}
+  Host:
+    Type: AWS::EC2::Instance
+    DependsOn: [Route, SubnetRoute]
+    Metadata:
+      AWS::CloudFormation::Init:
+        config:
+          files:
+            /etc/prompthive/config.json:
+              mode: '000644'
+              content:
+                COURSE_MATERIALS_UPLOAD_BUCKET: !Ref UploadBucket
+                COURSE_MATERIALS_UPLOAD_REGION: !Ref UploadRegion
+                COURSE_DOCS_S3_BUCKET: !Ref StagingBucket
+                COURSE_MATERIALS_COMPILE_REGION: !Ref CompileRegion
+                COURSE_DOCS_RUNTIME_BUCKET: !Ref RuntimeBucket
+                COURSE_DOCS_RUNTIME_REGION: !Ref RuntimeRegion
+                COURSE_DOCS_RUNTIME_PREFIX: !Ref RuntimePrefix
+                BDA_PROJECT_ARN: !Ref BdaProjectArn
+                BDA_PROFILE_ARN: !Ref BdaProfileArn
+                SEMANTIC_COMPILER_PROVIDER: openai
+                COURSE_MATERIALS_ALLOWED_ORIGINS: http://localhost:5173,http://127.0.0.1:5173,http://localhost:5174,http://127.0.0.1:5174,https://cahlr.github.io
+                COURSE_MATERIALS_PROCESSING_ENABLED: !Ref ProcessingEnabled
+                COURSE_MATERIALS_PUBLISH_ENABLED: !Ref PublishingEnabled
+                PROMPTHIVE_SHARED_ENABLED: !Ref SharedEnabled
+                PROMPTHIVE_SHORT_API_URL: !Ref ShortApiUrl
+                PROMPTHIVE_HTTP_BIND: !Ref HttpBind
+                PROMPTHIVE_TRUST_PROXY: !If [PrivateIngress, '1', '0']
+            /etc/prompthive/host.json:
+              mode: '000600'
+              content:
+                volume: !If [NewVolume, !Ref Data, !Ref ExistingDataVolumeId]
+                initialize: !If [CanInitialize, true, false]
+            /usr/local/bin/prompthive-pull:
+              mode: '000700'
+              content: !Sub |
+                #!/bin/bash
+                set -euo pipefail
+                aws ecr get-login-password --region '${AWS::Region}' | docker login --username AWS --password-stdin '${AWS::AccountId}.dkr.ecr.${AWS::Region}.amazonaws.com'
+                docker pull '${ImageUri}'
+            /usr/local/bin/prompthive-mongo-prepare.py:
+              mode: '000700'
+              content: |
+                """Host-only credential preparation. Secrets never enter unit arguments or stdout."""
+                import json
+                import os
+                from pathlib import Path
+                import subprocess
+                import sys
+                
+                
+                def prepare(secret_arn, region):
+                    secret=json.loads(subprocess.run(['aws','secretsmanager','get-secret-value','--secret-id',secret_arn,'--region',region,'--query','SecretString','--output','text'],capture_output=True,check=True,text=True).stdout)
+                    root=Path('/srv/prompthive/materials/mongodb'); root.mkdir(mode=0o700,exist_ok=True); os.chown(root,999,999)
+                    # Only random, alphanumeric passwords generated by the operator installer.
+                    for key in ('root_password','app_password'):
+                        if not isinstance(secret.get(key),str) or not secret[key].isalnum() or len(secret[key])<32: raise ValueError('Invalid Mongo credential configuration')
+                    values={'MONGO_INITDB_ROOT_USERNAME':'prompthive_admin','MONGO_INITDB_ROOT_PASSWORD':secret['root_password'],'MONGO_INITDB_DATABASE':'prompthive','PROMPTHIVE_APP_PASSWORD':secret['app_password']}
+                    path=Path('/run/prompthive-mongo.env'); path.write_text(''.join(k+'='+v+'\n' for k,v in values.items())); os.chmod(path,0o600)
+                    init=Path('/etc/prompthive/mongo-init.js'); init.write_text("db.getSiblingDB('prompthive').createUser({user:'prompthive_app',pwd:process.env.PROMPTHIVE_APP_PASSWORD,roles:[{role:'readWrite',db:'prompthive'}]});\n"); os.chmod(init,0o444)
+                
+                if __name__=='__main__':
+                    try: prepare(*sys.argv[1:])
+                    except Exception as error: raise SystemExit('Mongo startup preparation failed: '+type(error).__name__)
+            /etc/systemd/system/prompthive-mongo.service:
+              mode: '000644'
+              content: !Sub |
+                [Unit]
+                Description=PromptHive shared MongoDB on encrypted EBS (loopback only)
+                Requires=docker.service
+                After=docker.service network-online.target
+                RequiresMountsFor=/srv/prompthive/materials
+                [Service]
+                Restart=always
+                RestartSec=5
+                TimeoutStartSec=600
+                TimeoutStopSec=90
+                ExecStartPre=/usr/bin/mountpoint -q /srv/prompthive/materials
+                ExecStartPre=/usr/local/bin/prompthive-pull
+                ExecStartPre=/usr/bin/docker pull '${MongoImageUri}'
+                ExecStartPre=/usr/bin/python3 /usr/local/bin/prompthive-mongo-prepare.py '${DatabaseSecretArn}' '${AWS::Region}'
+                ExecStart=/usr/bin/docker run --rm --name prompthive-mongo --user 999:999 --network host --read-only --tmpfs /tmp:rw,nosuid,size=128m --tmpfs /data/configdb:rw,nosuid,size=16m --cap-drop ALL --security-opt no-new-privileges --env-file /run/prompthive-mongo.env --mount type=bind,src=/srv/prompthive/materials/mongodb,dst=/data/db --mount type=bind,src=/etc/prompthive/mongo-init.js,dst=/docker-entrypoint-initdb.d/prompthive.js,readonly --log-driver awslogs --log-opt awslogs-region=${AWS::Region} --log-opt awslogs-group=${Logs} --log-opt awslogs-stream=shared-mongodb '${MongoImageUri}' --bind_ip 127.0.0.1 --auth --wiredTigerCacheSizeGB 0.25
+                ExecStop=/usr/bin/docker stop --time 60 prompthive-mongo
+                [Install]
+                WantedBy=multi-user.target
+            /etc/systemd/system/prompthive-shared-backup.service:
+              mode: '000644'
+              content: !Sub |
+                [Unit]
+                Description=Consistent PromptHive shared Mongo backup to private S3
+                Requires=prompthive-materials.service
+                After=prompthive-materials.service
+                [Service]
+                Type=oneshot
+                TimeoutStartSec=1800
+                ExecStart=/usr/bin/docker exec prompthive-materials python /app/shared_backup.py --bucket '${SharedBackupBucket}' --region '${AWS::Region}'
+            /etc/systemd/system/prompthive-shared-backup.timer:
+              mode: '000644'
+              content: |
+                [Unit]
+                Description=Nightly PromptHive shared database backup
+                [Timer]
+                OnCalendar=*-*-* 03:15:00 America/Los_Angeles
+                RandomizedDelaySec=600
+                Persistent=true
+                [Install]
+                WantedBy=timers.target
+            /etc/systemd/system/prompthive-materials.service:
+              mode: '000644'
+              content:
+                Fn::Sub:
+                  - |
+                    [Unit]
+                    Description=PromptHive Course Materials API and serialized worker
+                    Requires=docker.service ${MongoDependency}
+                    After=docker.service network-online.target ${MongoDependency}
+                    Wants=network-online.target
+                    RequiresMountsFor=/srv/prompthive/materials
+                    [Service]
+                    Restart=always
+                    RestartSec=10
+                    TimeoutStartSec=600
+                    TimeoutStopSec=45
+                    ExecStartPre=/usr/bin/mountpoint -q /srv/prompthive/materials
+                    ExecStartPre=/usr/local/bin/prompthive-pull
+                    ExecStart=/usr/bin/docker run --rm --name prompthive-materials --network host --read-only --tmpfs /tmp:rw,nosuid,size=512m --cap-drop ALL --security-opt no-new-privileges --mount type=bind,src=/srv/prompthive/materials/store,dst=/data --mount type=bind,src=/etc/prompthive/config.json,dst=/run/prompthive/config.json,readonly -e PROMPTHIVE_DATABASE_SECRET_ARN=${DatabaseSecretArn} -e PROMPTHIVE_SECRET_REGION=${AWS::Region} -e PROMPTHIVE_API_SECRET_ARN=${ApiSecretArn} -e PROMPTHIVE_MATERIALS_SECRET_ARN=${SessionArn} --log-driver awslogs --log-opt awslogs-region=${AWS::Region} --log-opt awslogs-group=${Logs} --log-opt awslogs-stream=course-materials '${ImageUri}'
+                    ExecStop=/usr/bin/docker stop --time 30 prompthive-materials
+                    [Install]
+                    WantedBy=multi-user.target
+                  - SessionArn: !If [NewSessionSecret, !Ref SessionSecret, !Ref MaterialsSecretArn]
+                    MongoDependency: !If [SharedStorage, prompthive-mongo.service, '']
+    Properties:
+      ImageId: !If [PinnedAmi, !Ref PinnedAmiId, !Ref AmiId]
+      InstanceType: !Ref InstanceType
+      SubnetId: !Ref Subnet
+      SecurityGroupIds: [!Ref SecurityGroup]
+      IamInstanceProfile: !Ref Profile
+      MetadataOptions: {HttpTokens: required, HttpPutResponseHopLimit: 1}
+      BlockDeviceMappings:
+        - DeviceName: /dev/xvda
+          Ebs: {Encrypted: true, VolumeSize: 20, VolumeType: gp3, DeleteOnTermination: true}
+      Tags: [{Key: Name, Value: prompthive-course-materials}, {Key: Project, Value: PromptHive}]
+      UserData:
+        Fn::Base64: !Sub |
+          #!/bin/bash
+          set -euo pipefail
+          dnf install -y docker aws-cfn-bootstrap
+          systemctl enable --now docker
+          /opt/aws/bin/cfn-init --stack '${AWS::StackName}' --resource Host --region '${AWS::Region}'
+          python3 - <<'PY'
+          import json,pathlib,subprocess,time
+          config=json.loads(pathlib.Path('/etc/prompthive/host.json').read_text())
+          serial=config['volume'].replace('-','')
+          device=None
+          for attempt in range(120):
+              for path in pathlib.Path('/sys/block').glob('nvme*n1/device/serial'):
+                  if path.read_text().strip()==serial:
+                      device='/dev/'+path.parts[3]
+                      break
+              if device: break
+              time.sleep(2)
+          if not device: raise SystemExit('Expected EBS volume not attached; refusing ephemeral storage')
+          kind=subprocess.run(['blkid','-p','-s','TYPE','-o','value',device],capture_output=True,text=True)
+          if kind.returncode==2 and config['initialize']:
+              signatures=json.loads(subprocess.check_output(['wipefs','--no-act','--json',device]))
+              if signatures.get('signatures'): raise SystemExit('Volume has signatures; refusing format')
+              subprocess.run(['mkfs.ext4',device],check=True)
+          elif kind.returncode!=0 or kind.stdout.strip()!='ext4':
+              raise SystemExit('Expected ext4 data volume; initialize only a new blank volume explicitly')
+          uuid=subprocess.check_output(['blkid','-s','UUID','-o','value',device],text=True).strip()
+          mount=pathlib.Path('/srv/prompthive/materials');mount.mkdir(parents=True,exist_ok=True)
+          with open('/etc/fstab','a') as f: f.write('\nUUID='+uuid+' /srv/prompthive/materials ext4 defaults,nofail 0 2\n')
+          subprocess.run(['mount','/srv/prompthive/materials'],check=True)
+          subprocess.run(['chown','10001:10001',str(mount)],check=True)
+          subprocess.run(['chmod','0700',str(mount)],check=True)
+          PY
+          systemctl daemon-reload
+          # Deliberately not started: restore data and provision accounts first.
+          # Operator enables the service after verifying the mounted volume.
+  Attachment:
+    Type: AWS::EC2::VolumeAttachment
+    Properties:
+      InstanceId: !Ref Host
+      VolumeId: !If [NewVolume, !Ref Data, !Ref ExistingDataVolumeId]
+      Device: /dev/sdf
+Outputs:
+  InstanceId: {Value: !Ref Host}
+  DataVolumeId: {Value: !If [NewVolume, !Ref Data, !Ref ExistingDataVolumeId]}
+  LogGroup: {Value: !Ref Logs}
+  InstanceRole: {Value: !Ref Role}

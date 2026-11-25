@@ -1,0 +1,190 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: PromptHive on-demand difficulty jobs. No campus servers or OATutor changes.
+Parameters:
+  EventLogging:
+    Type: String
+    Default: firestore
+    AllowedValues: ['off', firestore]
+  JobDataBucketName:
+    Type: String
+    AllowedPattern: '^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$'
+    Description: Explicit new PromptHive-only job storage bucket name approved by the operator.
+  CalibrationRespondents:
+    Type: Number
+    Default: 150
+    MinValue: 1
+    MaxValue: 300
+    Description: Matches the current backend fallback; requests may explicitly choose another count.
+  CalibrationModel:
+    Type: String
+    Default: gpt-4o
+    MinLength: 1
+    MaxLength: 160
+  WorkerImageUri:
+    Type: String
+    Description: Approved tested amd64 worker image in ECR, preferably pinned by digest.
+  ApiSecretArn:
+    Type: String
+    AllowedPattern: '^arn:[^:]+:secretsmanager:[^:]+:[0-9]{12}:secret:.+$'
+Resources:
+  JobData:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      BucketName: !Ref JobDataBucketName
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault: {SSEAlgorithm: AES256}
+      VersioningConfiguration: {Status: Enabled}
+      LifecycleConfiguration:
+        Rules:
+          - Id: ExpireDifficultyResults
+            Status: Enabled
+            Prefix: difficulty/
+            ExpirationInDays: 30
+            NoncurrentVersionExpiration: {NoncurrentDays: 30}
+  JobDataPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref JobData
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Deny
+            Principal: '*'
+            Action: 's3:*'
+            Resource: [!GetAtt JobData.Arn, !Sub '${JobData.Arn}/*']
+            Condition: {Bool: {'aws:SecureTransport': 'false'}}
+  Vpc:
+    Type: AWS::EC2::VPC
+    Properties:
+      CidrBlock: 10.76.0.0/24
+      EnableDnsSupport: true
+      EnableDnsHostnames: true
+  Gateway:
+    Type: AWS::EC2::InternetGateway
+  GatewayAttachment:
+    Type: AWS::EC2::VPCGatewayAttachment
+    Properties: {VpcId: !Ref Vpc, InternetGatewayId: !Ref Gateway}
+  Subnet:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref Vpc
+      CidrBlock: 10.76.0.0/25
+      MapPublicIpOnLaunch: false
+  RouteTable:
+    Type: AWS::EC2::RouteTable
+    Properties: {VpcId: !Ref Vpc}
+  InternetRoute:
+    Type: AWS::EC2::Route
+    DependsOn: GatewayAttachment
+    Properties:
+      RouteTableId: !Ref RouteTable
+      DestinationCidrBlock: 0.0.0.0/0
+      GatewayId: !Ref Gateway
+  SubnetRoute:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties: {RouteTableId: !Ref RouteTable, SubnetId: !Ref Subnet}
+  SecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: No inbound; HTTPS egress for providers, ECR, S3 and logs.
+      VpcId: !Ref Vpc
+      SecurityGroupEgress:
+        - IpProtocol: tcp
+          FromPort: 443
+          ToPort: 443
+          CidrIp: 0.0.0.0/0
+  WorkerLogs:
+    Type: AWS::Logs::LogGroup
+    Properties: {RetentionInDays: 14}
+  ExecutionRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - {Effect: Allow, Principal: {Service: ecs-tasks.amazonaws.com}, Action: 'sts:AssumeRole'}
+      ManagedPolicyArns: [!Sub 'arn:${AWS::Partition}:iam::aws:policy/service-role/AmazonECSTaskExecutionRolePolicy']
+  WorkerRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - {Effect: Allow, Principal: {Service: ecs-tasks.amazonaws.com}, Action: 'sts:AssumeRole'}
+      Policies:
+        - PolicyName: JobStorageAndSecret
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: ['s3:GetObject', 's3:PutObject']
+                Resource: !Sub '${JobData.Arn}/difficulty/*'
+              # S3 returns 403 for an absent result without ListBucket, rather
+              # than the 404 needed to distinguish queued work from failures.
+              - Effect: Allow
+                Action: 's3:ListBucket'
+                Resource: !GetAtt JobData.Arn
+              - Effect: Allow
+                Action: 'secretsmanager:GetSecretValue'
+                Resource: !Ref ApiSecretArn
+  Compute:
+    Type: AWS::Batch::ComputeEnvironment
+    DependsOn: [InternetRoute, SubnetRoute]
+    Properties:
+      Type: MANAGED
+      State: ENABLED
+      ComputeResources:
+        Type: FARGATE
+        MaxvCpus: 2
+        Subnets: [!Ref Subnet]
+        SecurityGroupIds: [!Ref SecurityGroup]
+  Queue:
+    Type: AWS::Batch::JobQueue
+    Properties:
+      Priority: 1
+      State: ENABLED
+      ComputeEnvironmentOrder:
+        - {Order: 1, ComputeEnvironment: !Ref Compute}
+  Definition:
+    Type: AWS::Batch::JobDefinition
+    Properties:
+      Type: container
+      PlatformCapabilities: [FARGATE]
+      RetryStrategy: {Attempts: 1}
+      Timeout: {AttemptDurationSeconds: 7200}
+      ContainerProperties:
+        Image: !Ref WorkerImageUri
+        ExecutionRoleArn: !GetAtt ExecutionRole.Arn
+        JobRoleArn: !GetAtt WorkerRole.Arn
+        ResourceRequirements:
+          - {Type: VCPU, Value: '2'}
+          - {Type: MEMORY, Value: '4096'}
+        NetworkConfiguration: {AssignPublicIp: ENABLED}
+        FargatePlatformConfiguration: {PlatformVersion: '1.4.0'}
+        Environment:
+          - {Name: QUESTION_DIFFICULTY_N_RESPONDENTS, Value: !Ref CalibrationRespondents}
+          - {Name: QUESTION_DIFFICULTY_CALIBRATION_MODEL, Value: !Ref CalibrationModel}
+          - {Name: PROMPTHIVE_JOBS_BUCKET, Value: !Ref JobData}
+          - {Name: PROMPTHIVE_API_SECRET_ARN, Value: !Ref ApiSecretArn}
+          - {Name: PROMPTHIVE_EVENT_LOGGING, Value: !Ref EventLogging}
+          - {Name: AWS_DEFAULT_REGION, Value: !Ref 'AWS::Region'}
+          - {Name: AWS_REGION, Value: !Ref 'AWS::Region'}
+        LogConfiguration:
+          LogDriver: awslogs
+          Options:
+            awslogs-group: !Ref WorkerLogs
+            awslogs-region: !Ref 'AWS::Region'
+            awslogs-stream-prefix: difficulty
+Outputs:
+  JobsBucket: {Value: !Ref JobData}
+  BatchQueue: {Value: !Ref Queue}
+  BatchDefinition: {Value: !Ref Definition}
+  WorkerLogGroup: {Value: !Ref WorkerLogs}

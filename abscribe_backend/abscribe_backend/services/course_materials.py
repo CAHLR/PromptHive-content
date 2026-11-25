@@ -200,7 +200,11 @@ class MaterialStore:
             row = db.execute("SELECT heartbeat,configuration FROM worker WHERE id=1").fetchone()
         return bool(row and row[0] > time.time() - 45 and row[1] == configuration_fingerprint())
 
-    def claim(self):
+    def claim(self, queued_states=("queued", "publish_queued")):
+        if not set(queued_states) <= {"queued", "publish_queued"}:
+            raise ValueError("Invalid queue selection")
+        if not queued_states:
+            return None  # Deployment switches off: preserve queued/recovery state.
         with self.connect() as db:
             db.execute("BEGIN IMMEDIATE")
             # Interrupted publication is idempotently reconciled; paid extraction
@@ -213,7 +217,8 @@ class MaterialStore:
                 db.execute("UPDATE materials SET status=?,data=?,updated=?,token=NULL,lease=NULL WHERE id=?", (state, json.dumps(record), time.time(), row["id"]))
             if db.execute("SELECT 1 FROM materials WHERE status IN ('extracting','compiling','validating','publishing') LIMIT 1").fetchone():
                 return None
-            row = db.execute("SELECT * FROM materials WHERE status IN ('queued','publish_queued') ORDER BY updated LIMIT 1").fetchone()
+            placeholders = ','.join('?' for _ in queued_states)
+            row = db.execute(f"SELECT * FROM materials WHERE status IN ({placeholders}) ORDER BY updated LIMIT 1", tuple(queued_states)).fetchone()
             if not row:
                 return None
             record = json.loads(row["data"])

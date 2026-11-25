@@ -1,0 +1,80 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: Standalone PromptHive short API. Does not create or modify OATutor resources.
+Parameters:
+  EventLogging:
+    Type: String
+    Default: firestore
+    AllowedValues: ['off', firestore]
+  JobsBucket:
+    Type: String
+    Default: ''
+  BatchQueueArn:
+    Type: String
+    Default: ''
+  BatchDefinitionArn:
+    Type: String
+    Default: ''
+  ApiSecretArn:
+    Type: String
+    Description: Existing Secrets Manager secret ARN containing OPENAI_API_KEY and GOOGLE_SERVICE_ACCOUNT_JSON.
+    AllowedPattern: '^arn:[^:]+:secretsmanager:[^:]+:[0-9]{12}:secret:.+$'
+Conditions:
+  JobsEnabled: !Not [!Equals [!Ref JobsBucket, '']]
+Resources:
+  ApiLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub '/aws/lambda/${AWS::StackName}-api'
+      RetentionInDays: 14
+  Api:
+    Type: AWS::Serverless::Function
+    DependsOn: ApiLogGroup
+    Metadata:
+      Dockerfile: aws/api/Dockerfile
+      DockerContext: ../..
+      DockerTag: prompthive-short-api
+    Properties:
+      FunctionName: !Sub '${AWS::StackName}-api'
+      PackageType: Image
+      Architectures: [x86_64]
+      MemorySize: 1024
+      Timeout: 300
+      ReservedConcurrentExecutions: 5
+      FunctionUrlConfig:
+        AuthType: AWS_IAM
+        InvokeMode: RESPONSE_STREAM
+      Environment:
+        Variables:
+          PROMPTHIVE_API_SECRET_ARN: !Ref ApiSecretArn
+          PROMPTHIVE_EVENT_LOGGING: !Ref EventLogging
+          AWS_LWA_INVOKE_MODE: response_stream
+          PROMPTHIVE_JOBS_BUCKET: !Ref JobsBucket
+          PROMPTHIVE_BATCH_QUEUE: !Ref BatchQueueArn
+          PROMPTHIVE_BATCH_DEFINITION: !Ref BatchDefinitionArn
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action: secretsmanager:GetSecretValue
+              Resource: !Ref ApiSecretArn
+        - !If
+          - JobsEnabled
+          - Statement:
+              - Effect: Allow
+                Action: ['s3:GetObject', 's3:PutObject']
+                Resource: !Sub 'arn:${AWS::Partition}:s3:::${JobsBucket}/difficulty/*'
+              - Effect: Allow
+                Action: 's3:ListBucket'
+                Resource: !Sub 'arn:${AWS::Partition}:s3:::${JobsBucket}'
+              - Effect: Allow
+                Action: 'batch:SubmitJob'
+                Resource: [!Ref BatchQueueArn, !Ref BatchDefinitionArn]
+              - Effect: Allow
+                Action: ['batch:DescribeJobs', 'batch:ListJobs']
+                Resource: '*'
+          - !Ref AWS::NoValue
+Outputs:
+  ApiUrl:
+    Value: !GetAtt ApiUrl.FunctionUrl
+  ApiArn:
+    Value: !GetAtt Api.Arn

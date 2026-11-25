@@ -224,7 +224,7 @@ def _normalise_messages(messages: Any) -> list[dict]:
 
 
 def _validate(user_messages: list, user_id: Any, is_textbook_level: bool, lesson_name: Any) -> None:
-    if not user_messages:
+    if not user_messages or not any(str(message.get("content") or "").strip() for message in user_messages):
         raise ValueError("please provide non empty user messages")
     if not user_id:
         raise ValueError("no user-id provided")

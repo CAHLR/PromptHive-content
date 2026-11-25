@@ -1,3 +1,4 @@
+import { authHeaders as apiHeaders, rememberSession } from '../../services/instructorAuth.mjs';
 import React, { useRef, useState, useEffect } from "react";
 import EasyEdit from "react-easy-edit";
 import Collapse from "react-bootstrap/Collapse";
@@ -18,11 +19,7 @@ import useLLM from "usellm";
 import "../../scss/refinementrecipes.scss";
 import { fetchEventSource } from "@microsoft/fetch-event-source";
 import { useParams } from "react-router-dom";
-import { API_BASE_URL } from "../../config";
-import {
-  apiHeaders,
-  handleAccessCodeUnauthorized,
-} from "../../utilities/apiHeaders";
+import { SHORT_API_BASE_URL } from "../../config";
 
 export default function RefinementRecipes({
   selectVersions,
@@ -160,7 +157,7 @@ export default function RefinementRecipes({
   async function getRecipeNameFromPrompt(prompt) {
     let keyword = "";
     try {
-      await fetchEventSource(`${API_BASE_URL}/chatGPT/chat`, {
+      await fetchEventSource(`${SHORT_API_BASE_URL}/chatGPT/chat`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -169,8 +166,8 @@ export default function RefinementRecipes({
         openWhenHidden: true,
         async onopen(response) {
           if (response.status === 401) {
-            handleAccessCodeUnauthorized();
-            throw new Error("Access code incorrect");
+            rememberSession({authenticated:false});
+            throw new Error("Sign in with your instructor account.");
           }
         },
         body: JSON.stringify({

@@ -1,3 +1,4 @@
+import { rememberSession } from '../../services/instructorAuth.mjs';
 import React, { useRef, useState, useEffect } from "react";
 import { useParams } from "react-router-dom";
 import { Tab, Col, Nav, Row, Button, Form, Container } from "react-bootstrap";
@@ -39,16 +40,15 @@ import { recipeService } from "../../services/recipeService";
 import ChatbotEditor from "./ChatbotEditor";
 import HintViewer from "./HintViewer";
 
-import { API_BASE_URL } from "../../config";
-import {
-  apiHeaders,
-  handleAccessCodeUnauthorized,
-} from "../../utilities/apiHeaders";
+import { SHORT_API_BASE_URL } from "../../config";
+import { authHeaders } from "../../services/instructorAuth.mjs";
 
 export default function DocumentContainer() {
   //Refs for positioning AB Toolbar
   const editorColRef = useRef(null); //For ABToolbar Positioning
   const abToolbarRef = useRef(null); //For ABToolbar Positioning
+  const rewriteInProgress = useRef(false);
+  const [rewriteError, setRewriteError] = useState("");
 
   //Edit and Preview Tab Key
   const [tabKey, setTabKey] = useState("abscribe");
@@ -145,8 +145,8 @@ export default function DocumentContainer() {
   const updateDocumentName = (name) => {
     // if (!name) name = "Untitled document";
 
-    updateDocument(currentDocument._id, currentDocument.content, name)
-      .then(() => console.log("Document updated in backend"))
+    updateDocument(currentDocument._id, undefined, name)
+      .then(() => { setSavingError(false); console.log("Document updated in backend"); })
       .catch((error) => {
         console.error(
           "Failed to update document in backend when trying name:",
@@ -384,21 +384,17 @@ export default function DocumentContainer() {
       return !alphaNumeric;
     }
 
-    let entireText = tinymce.activeEditor.getContent();
-    console.log(recipes);
-    let element = tinymce.activeEditor.dom.get(chunkId);
-    console.log("Element looks like:");
-    console.log(element);
+    if (rewriteInProgress.current || !chunkId || !prompt?.trim()) return;
+    const editor = tinymce.activeEditor;
+    const element = editor?.dom.get(chunkId);
+    if (!element) return;
+    const original = element.innerHTML;
     let htmlText = "";
+    rewriteInProgress.current = true;
+    setRewriteError("");
+    setDisableABToolbar(true);
 
     try {
-      console.log("START INDEX");
-      console.log(checkCompletenessStart());
-      console.log("END INDEX");
-      console.log(checkCompletenessEnd());
-      console.log(getStartWord());
-      console.log(getEndWord());
-
       const startBool = checkCompletenessStart();
       const endBool = checkCompletenessEnd();
       const startWord = getStartWord();
@@ -436,20 +432,18 @@ export default function DocumentContainer() {
           " Make sure your output DOES NOT end in a punctuation mark.";
       }
 
-      console.log("FOLLOWUP:");
-      console.log(followup);
-
-      await fetchEventSource(`${API_BASE_URL}/chatGPT/chat`, {
+      await fetchEventSource(`${SHORT_API_BASE_URL}/chatGPT/chat`, {
         method: "POST",
-        headers: {
+        credentials: "include",
+        headers: authHeaders({
           "Content-Type": "application/json",
-          ...apiHeaders(),
-        },
+          Accept: "text/event-stream",
+        }),
         openWhenHidden: true,
         async onopen(response) {
           if (response.status === 401) {
-            handleAccessCodeUnauthorized();
-            throw new Error("Access code incorrect");
+            rememberSession({authenticated:false});
+            throw new Error("Sign in with your instructor account.");
           }
         },
         body: JSON.stringify({
@@ -483,94 +477,40 @@ export default function DocumentContainer() {
           ],
         }),
         async onopen(response) {
-          // just remove the generating... text.
-          setDisableABToolbar(true);
-          tinymce.activeEditor.dom.setHTML(element, "");
-        },
-        onmessage(message) {
-          console.log(`generating version. Snippet received: ${message.data}`);
-
-          if (message.data.includes("><") || message.data.includes("></")) {
-            console.log("CASE 1");
-            htmlText += message.data.slice(0, message.data.indexOf(">") + 1);
-            console.log(htmlText);
-            tinymce.activeEditor.dom.setHTML(
-              element,
-              element.innerHTML + htmlText
-            );
-            if (htmlText.includes("</")) {
-              element = element.parentElement;
-            } else {
-              element = element.children[element.children.length - 1];
-            }
-            htmlText = message.data.slice(message.data.indexOf(">") + 1);
-          } else if (/^.*<(\/?\w*)?$/.test(message.data.trim())) {
-            console.log("CASE 2");
-            htmlText += message.data;
-          } else if (/.*\/?>/.test(message.data.trim())) {
-            console.log("CASE 3");
-            htmlText += message.data;
-            console.log(htmlText);
-            tinymce.activeEditor.dom.setHTML(
-              element,
-              element.innerHTML + htmlText
-            );
-            if (htmlText.includes("</")) {
-              element = element.parentElement;
-            } else {
-              element = element.children[element.children.length - 1];
-            }
-            console.log(element.children[element.children.length - 1]);
-            htmlText = "";
-          } else {
-            if (htmlText.length > 0) {
-              console.log("CASE 5");
-              htmlText += message.data;
-            } else {
-              console.log("CASE 6");
-              tinymce.activeEditor.dom.setHTML(
-                element,
-                element.innerHTML + message.data
-              );
-              console.log(element.innerHTML);
-            }
+          if (response.status === 401) {
+            throw new Error("Sign in on Course materials and try again.");
+          }
+          if (!response.ok) {
+            throw new Error(`The rewrite request failed (HTTP ${response.status}).`);
+          }
+          if (!response.headers.get("content-type")?.includes("text/event-stream")) {
+            throw new Error("The rewrite service returned an unexpected response.");
           }
         },
-        onclose() {
-          // Finishes updating the document with the generated content. Also does other teardown code to end the streaming process.
-          console.log("Closing generated version eventSource!");
-          setDisableABToolbar(false);
-
-          const current_version =
-            tinymce.activeEditor.dom.get(activeChunkid).innerHTML; // FIXME: for some reason leaving this name unimported is actually the way to keep the app working?
-          const versionId = createVersion(chunkId, current_version);
-          setCurrentDocument((prevDocument) => {
-            const updatedChunks = prevDocument.chunks.map((chunk) => {
-              if (chunk.frontend_id === activeChunkid) {
-                const updatedVersions = chunk.versions.map((version) => {
-                  if (version.frontend_id === versionId) {
-                    return { ...version, text: current_version };
-                  }
-                  return version;
-                });
-
-                return { ...chunk, versions: updatedVersions };
-              }
-              return chunk;
-            });
-
-            return {
-              ...prevDocument,
-              chunks: updatedChunks,
-            };
-          });
+        onmessage(message) {
+          if (message.event === "error") {
+            throw new Error("The rewrite service interrupted the response.");
+          }
+          htmlText += message.data;
         },
-        onerror(err) {
-          throw err;
+        onerror(error) {
+          throw error;
         },
       });
+
+      if (!htmlText.trim()) {
+        throw new Error("The rewrite service returned no text.");
+      }
+      if (editor.dom.get(chunkId) !== element || element.innerHTML !== original) {
+        throw new Error("The selected passage changed. Select it and try again.");
+      }
+      createVersion(chunkId, htmlText);
+      editor.dom.setHTML(element, htmlText);
     } catch (error) {
-      console.error("Something went wrong!", error);
+      setRewriteError(error.message || "The rewrite failed. Try again.");
+    } finally {
+      rewriteInProgress.current = false;
+      setDisableABToolbar(false);
     }
   }
 
@@ -776,7 +716,8 @@ export default function DocumentContainer() {
               <span className="d-flex align-items-center">
                 {savingError ? (
                   <Badge className="m-2" bg="danger">
-                    Couldn't Connect to Server
+                    Document name not saved
+                    <Button size="sm" variant="link" onClick={() => updateDocumentName(documentName)}>Retry</Button>
                   </Badge>
                 ) : (
                   ""
@@ -799,6 +740,7 @@ export default function DocumentContainer() {
             </Nav>
           </Col>
         </Row>
+        {rewriteError && <div className="alert alert-danger" role="alert">{rewriteError}</div>}
         <Row>
           <Col md={12}>
             <Tab.Content>

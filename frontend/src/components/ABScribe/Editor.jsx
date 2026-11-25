@@ -1,3 +1,4 @@
+import { authHeaders as apiHeaders, rememberSession } from '../../services/instructorAuth.mjs';
 import React, { useRef, useState, useEffect } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 
@@ -7,6 +8,7 @@ import Col from "react-bootstrap/Col";
 import Spinner from "react-bootstrap/Spinner";
 
 import { Editor as TinyEditor } from "@tinymce/tinymce-react";
+import { tinyMceContentStyles } from "../../utilities/tinyMceLocal";
 import useLLM from "usellm";
 import { fetchEventSource } from "@microsoft/fetch-event-source";
 import PlaceHolder from "../../resources/placeHolderImg.png";
@@ -15,12 +17,8 @@ import "../../scss/editor.scss";
 
 import { updateDocument } from "../../services/documentService";
 
-import { ButtonGroup } from "react-bootstrap";
-import { API_BASE_URL } from "../../config";
-import {
-  apiHeaders,
-  handleAccessCodeUnauthorized,
-} from "../../utilities/apiHeaders";
+import { Alert, Button, ButtonGroup } from "react-bootstrap";
+import { SHORT_API_BASE_URL } from "../../config";
 
 export default function Editor({
   createNewBlankDocument,
@@ -54,6 +52,7 @@ export default function Editor({
 
   //Refs
   const editorRef = useRef(null); //TinyMCE Editor
+  const [saveError, setSaveError] = useState("");
 
   //States
   const [llmButtonsTop, setLlmButtonsTop] = useState("");
@@ -210,10 +209,10 @@ export default function Editor({
 
     const newTimer = setTimeout(() => {
       updateDocument(currentDocument._id, newContent)
-        .then(() => console.log("Document updated in backend in Editor"))
-        .catch((error) =>
-          console.error("Failed to update document in backend:", error)
-        );
+        .then(() => { setSaveError(""); console.log("Document updated in backend in Editor"); })
+        .catch((error) => {
+          setSaveError(error.response?.data?.error || "Connection failed. Your latest changes have not been saved.");
+        });
     }, 500);
 
     setChunksVisbleInDocument(getVisibleChunkIds());
@@ -354,7 +353,7 @@ export default function Editor({
 
           // Set up an SSE Receiver, to prepare to get the stream.
           setLlmStreaming(true);
-          await fetchEventSource(`${API_BASE_URL}/chatGPT/chat`, {
+          await fetchEventSource(`${SHORT_API_BASE_URL}/chatGPT/chat`, {
             method: "POST",
             headers: {
               "Content-Type": "application/json",
@@ -366,8 +365,8 @@ export default function Editor({
             openWhenHidden: true, // Keep the stream going even if the document gets hidden for a second.
             async onopen(response) {
               if (response.status === 401) {
-                handleAccessCodeUnauthorized();
-                throw new Error("Access code incorrect");
+                rememberSession({authenticated:false});
+                throw new Error("Sign in with your instructor account.");
               }
             },
             onmessage(message) {
@@ -494,10 +493,14 @@ export default function Editor({
                 ></ButtonGroup>
               </div>
 
+              {saveError && <Alert variant="danger" role="alert">
+                Changes have not been saved. Keep this page open. {saveError}
+                <Button variant="link" onClick={handleEditorOnChange}>Retry save</Button>
+              </Alert>}
               <TinyEditor
                 ref={editorRef}
                 disabled={llmStreaming && llmContinue}
-                apiKey={import.meta.env.VITE_TINYMCE}
+
                 initialValue={currentDocument.content}
                 recipes={recipes}
                 createVersion={createVersion}
@@ -517,7 +520,7 @@ export default function Editor({
                   inline_boundaries_selector:
                     "a[href],code,b,i,strong,em,span[id]",
                   resize: false,
-                  content_css: "document",
+                  content_css: false,
                   toolbar_mode: "sliding",
                   menubar: "file edit insert view format table tools help",
                   menu: {
@@ -558,7 +561,7 @@ export default function Editor({
                     },
                     help: { title: "Help", items: "help" },
                   },
-                  skin: "borderless",
+                  skin: false,
                   height: "100%",
                   plugins: [
                     "code",
@@ -864,7 +867,7 @@ export default function Editor({
                     });
                   },
 
-                  content_style:
+                  content_style: tinyMceContentStyles + "\n" +
                     ".chunk {padding: 2px 0px; border: 1px solid #2276d2; border-radius: 5px;} #llmresult { color:#D7D7D7 } ",
                   //p.llmparagraph { border: 0px solid; background-color: #fafaf7; padding: 2px 5px; margin: 2px 2px; border-radius: 5px;}",
                 }}

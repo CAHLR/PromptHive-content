@@ -11,6 +11,7 @@ import { getDocuments } from "../../services/documentService";
 import "../../scss/documentlist.scss";
 
 const DocumentList = () => {
+  const [error, setError] = useState("");
   const [query, setQuery] = useState("");
   const [filter, setfilter] = useState("");
   const [documents, setDocuments] = useState([]);
@@ -31,10 +32,14 @@ const DocumentList = () => {
   }, [query, filter]);
 
   const fetchDocuments = async () => {
+    try {
     const fetchedDocuments = await getDocuments(query, filter);
+    setError("");
     setDocuments(fetchedDocuments);
 
-    console.log("Fetched documents: ", fetchedDocuments);
+    } catch (error) {
+      setError(error.response?.status === 401 ? "Sign in on Course materials to access shared documents." : "Shared documents could not be loaded. Check the connection and retry.");
+    }
   };
 
   const handleDocumentClick = (documentId, documentName) => {
@@ -88,6 +93,7 @@ const DocumentList = () => {
   return (
     <>
       <NavHeader />
+      {error && <div role="alert" className="alert alert-danger m-3">{error}</div>}
       <Container className="p-3">
         <ListGroup variant="flush">
           <Header

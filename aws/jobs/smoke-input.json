@@ -1,0 +1,42 @@
+{
+  "kind": "score",
+  "nRespondents": 20,
+  "questions": [
+    {
+      "Problem Name": "PH_AWS_SCORING_SMOKE_1",
+      "Row Type": "step",
+      "Title": "Synthetic AWS migration verification",
+      "Body Text": "Compute the sum of all positive integers less than 100 that are divisible by 3 or 5.",
+      "Answer": "2318",
+      "answerType": "numeric",
+      "mcChoices": ""
+    },
+    {
+      "Problem Name": "PH_AWS_SCORING_SMOKE_2",
+      "Row Type": "step",
+      "Title": "Synthetic AWS migration verification",
+      "Body Text": "What is the coefficient of x^8 in (1+x+x^2)^6?",
+      "Answer": "90",
+      "answerType": "numeric",
+      "mcChoices": ""
+    },
+    {
+      "Problem Name": "PH_AWS_SCORING_SMOKE_3",
+      "Row Type": "step",
+      "Title": "Synthetic AWS migration verification",
+      "Body Text": "A fair coin is tossed until two consecutive heads first appear. What is the expected number of tosses?",
+      "Answer": "6",
+      "answerType": "numeric",
+      "mcChoices": ""
+    },
+    {
+      "Problem Name": "PH_AWS_SCORING_SMOKE_4",
+      "Row Type": "step",
+      "Title": "Synthetic AWS migration verification",
+      "Body Text": "How many onto functions are there from a set with 5 elements to a set with 3 elements?",
+      "Answer": "150",
+      "answerType": "numeric",
+      "mcChoices": ""
+    }
+  ]
+}

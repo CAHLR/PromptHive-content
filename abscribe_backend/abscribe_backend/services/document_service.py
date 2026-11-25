@@ -8,11 +8,11 @@ from time import time
 
 
 def create_document(
-        content: str, name: str = "Untitled document", last_modified_date: datetime = datetime.now(timezone.utc)
+        content: str, name: str = "Untitled document", last_modified_date: datetime = None
     ) -> Document:
     """Create a new document."""
     document = Document(
-        content=content, name=name, creation_date=datetime.now(timezone.utc), last_modified_date=last_modified_date
+        content=content, name=name, creation_date=datetime.now(timezone.utc), last_modified_date=last_modified_date or datetime.now(timezone.utc)
     )
     document.save()
     return document
@@ -99,19 +99,14 @@ def update_document(
     """Update the content of a document by ID"""
     print(f"Updating document with ID: {document_id}")
 
-    if not updated_content and not updated_name:
+    if updated_content is None and updated_name is None:
         return None
-
-    if updated_name:
-        document = Document.objects(id=document_id).modify(
-            new=True, set__content=updated_content, set__name=updated_name, set__last_modified_date=datetime.now(timezone.utc)
-        )
-    else:
-        document = Document.objects(id=document_id).modify(
-            new=True, set__content=updated_content, set__last_modified_date=datetime.now(timezone.utc)
-        )
-
-    return document if document else None
+    changes = {"set__last_modified_date": datetime.now(timezone.utc)}
+    if updated_content is not None:
+        changes["set__content"] = updated_content
+    if updated_name is not None:
+        changes["set__name"] = updated_name
+    return Document.objects(id=document_id).modify(new=True, **changes)
 
 
 def delete_document(
