@@ -29,9 +29,9 @@ CAHLR Pages site still uses the old `gh-pages` build, last built November 18,
 2026, before this AWS integration. It must not be described as the updated app.
 
 1. Push and review `codex/aws-integration`, then merge the reviewed integration
-   into `CAHLR/PromptHive-content`'s `main` branch. Direct push currently returns
-   403 for `GilbertHarijanto`; a maintainer must grant Write access or merge a PR
-   from a fork.
+   into `CAHLR/PromptHive-content`'s `main` branch. Write/Maintain access for
+   `GilbertHarijanto` was confirmed November 30 and the branch was pushed.
+   A personal fork is not needed.
 2. A repository administrator selects **Settings → Pages → Build and deployment
    → Source → GitHub Actions**.
 3. In **Settings → Environments → github-pages**, allow deployments from `main`.

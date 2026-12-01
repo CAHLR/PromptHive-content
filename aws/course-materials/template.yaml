@@ -302,8 +302,8 @@ Resources:
                 from pathlib import Path
                 import subprocess
                 import sys
-                
-                
+
+
                 def prepare(secret_arn, region):
                     secret=json.loads(subprocess.run(['aws','secretsmanager','get-secret-value','--secret-id',secret_arn,'--region',region,'--query','SecretString','--output','text'],capture_output=True,check=True,text=True).stdout)
                     root=Path('/srv/prompthive/materials/mongodb'); root.mkdir(mode=0o700,exist_ok=True); os.chown(root,999,999)
@@ -313,7 +313,7 @@ Resources:
                     values={'MONGO_INITDB_ROOT_USERNAME':'prompthive_admin','MONGO_INITDB_ROOT_PASSWORD':secret['root_password'],'MONGO_INITDB_DATABASE':'prompthive','PROMPTHIVE_APP_PASSWORD':secret['app_password']}
                     path=Path('/run/prompthive-mongo.env'); path.write_text(''.join(k+'='+v+'\n' for k,v in values.items())); os.chmod(path,0o600)
                     init=Path('/etc/prompthive/mongo-init.js'); init.write_text("db.getSiblingDB('prompthive').createUser({user:'prompthive_app',pwd:process.env.PROMPTHIVE_APP_PASSWORD,roles:[{role:'readWrite',db:'prompthive'}]});\n"); os.chmod(init,0o444)
-                
+
                 if __name__=='__main__':
                     try: prepare(*sys.argv[1:])
                     except Exception as error: raise SystemExit('Mongo startup preparation failed: '+type(error).__name__)
