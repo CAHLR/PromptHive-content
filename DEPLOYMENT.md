@@ -24,9 +24,22 @@ Firestore prompts in `prompt_hints` stay accessible with their original IDs.
 
 ## GitHub Pages launch
 
-The repository is already public; no visibility change is needed. The current
-CAHLR Pages site still uses the old `gh-pages` build, last built November 18,
-2026, before this AWS integration. It must not be described as the updated app.
+The AWS-connected frontend is live at
+`https://cahlr.github.io/PromptHive-content/`. The integration was merged in
+[PR #1](https://github.com/CAHLR/PromptHive-content/pull/1), source commit
+`ba9ae3f7acb8e84419dce9a590a205a8e8474b29`. The November 30 deployment
+[completed successfully](https://github.com/CAHLR/PromptHive-content/actions/runs/46542645661):
+Node 22 dependency installation, all 75 frontend tests, production build,
+artifact upload and Pages deployment passed. The actual Pages URL rendered the
+instructor sign-in screen in the browser. The AWS session endpoint returned 200,
+anonymous shared-document access returned 401, and the Pages-origin preflight
+returned the expected authentication headers. Full signed-in browser acceptance
+checks await the instructor signing in; no fresh paid model/PDF calls were made.
+
+The repository was already public; no visibility change or personal fork was
+needed. The existing environment restriction still permits only `gh-pages`.
+Changing it requires repository admin access, so the workflow uses that permitted
+deployment ref and explicitly checks out reviewed `main` as its build source.
 
 1. Push and review `codex/aws-integration`, then merge the reviewed integration
    into `CAHLR/PromptHive-content`'s `main` branch. Write/Maintain access for

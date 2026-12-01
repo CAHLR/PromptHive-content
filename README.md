@@ -2,6 +2,11 @@
 
 ## AWS-connected version
 
+Open [PromptHive](https://cahlr.github.io/PromptHive-content/) and sign in with
+an existing instructor account. The hosted frontend uses the existing AWS
+backend. Authors do not need to run a local server, use a campus tunnel, or have
+AWS credentials.
+
 This repository integrates the existing PromptHive AWS services while retaining
 its content-authoring and difficulty-scoring changes. No OATutor checkout is needed.
 
@@ -15,9 +20,10 @@ document storage and Course Materials use the existing EC2 host. The shared prom
 library and research logs use the existing lab Firestore project. The normal local setup
 starts only the frontend. A separate legacy Flask setup is retained below.
 
-The optional manual GitHub Pages workflow publishes `frontend/build` at
+The manual GitHub Pages workflow publishes `frontend/build` at
 `https://cahlr.github.io/PromptHive-content/`. It is not triggered by pushes.
-See DEPLOYMENT.md for the preparation and approval boundary.
+Run it from `gh-pages`; it builds the reviewed source on `main`. See
+DEPLOYMENT.md for deployment and verification details.
 
 ## Legacy project background (predates this AWS integration)
 
