@@ -37,24 +37,22 @@ returned the expected authentication headers. Full signed-in browser acceptance
 checks await the instructor signing in; no fresh paid model/PDF calls were made.
 
 The repository was already public; no visibility change or personal fork was
-needed. The existing environment restriction still permits only `gh-pages`.
-Changing it requires repository admin access, so the workflow uses that permitted
-deployment ref and explicitly checks out reviewed `main` as its build source.
+needed. The environment now permits `main` and `gh-pages`, verified after launch.
+The workflow explicitly checks out reviewed `main` as its build source.
 
 1. Push and review `codex/aws-integration`, then merge the reviewed integration
    into `CAHLR/PromptHive-content`'s `main` branch. Write/Maintain access for
    `GilbertHarijanto` was confirmed November 30 and the branch was pushed.
    A personal fork is not needed.
 2. Pages uses **GitHub Actions**, confirmed November 30. Its existing
-   `github-pages` environment permits the `gh-pages` deployment branch.
-   Preserve that rule: source code and review remain on `main`.
-3. Keep `.github/workflows/pages.yml` on `gh-pages` identical to the reviewed
-   workflow on `main`. The deployment branch retains the existing site files;
-   only this workflow needs bootstrapping/updating there.
+   `github-pages` environment permits `main` and the existing `gh-pages` branch.
+   Source code and review remain on `main`.
+3. Maintain `.github/workflows/pages.yml` on `main`. The bootstrap workflow on
+   `gh-pages` is retained, but routine releases do not require updating that branch.
 4. From **Actions → Deploy frontend to GitHub Pages → Run workflow**, select
-   **gh-pages**. The workflow explicitly checks out `main`, installs Node 22
+   **main**. The workflow explicitly checks out `main`, installs Node 22
    dependencies, runs tests, and publishes `frontend/build` via Pages artifacts.
-   Dispatching from `main` fails early with a clear branch-selection message.
+   Dispatching from an unrelated branch fails early with a branch-selection message.
 5. From `https://cahlr.github.io/PromptHive-content/`, sign in with an existing
    instructor account and verify authoring, Sheets, shared saves, and material
    review. Verify browser network requests go to the authenticated AWS origin.

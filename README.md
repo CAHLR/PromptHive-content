@@ -22,7 +22,7 @@ starts only the frontend. A separate legacy Flask setup is retained below.
 
 The manual GitHub Pages workflow publishes `frontend/build` at
 `https://cahlr.github.io/PromptHive-content/`. It is not triggered by pushes.
-Run it from `gh-pages`; it builds the reviewed source on `main`. See
+Run it from `main`; it builds the reviewed source on `main`. See
 DEPLOYMENT.md for deployment and verification details.
 
 ## Legacy project background (predates this AWS integration)
