@@ -134,7 +134,9 @@ def get_sheet_data(spreadsheet_id, range_, filter_criteria=None):
 
         result = sheets.values().get(spreadsheetId=spreadsheet_id, range=range_).execute()
         data = result.get("values", [])
-        annotate_sheet_data(sheet=data)
+        # A new/cleared spreadsheet legitimately has no header row to annotate.
+        if data:
+            annotate_sheet_data(sheet=data)
         return data
     except HttpError as error:
         return {"error": str(error)}
@@ -224,6 +226,11 @@ def create_new_sheet(spreadsheet_id, sheet_title):
         return {"error": str(error)}
 
 def delete_rows(spreadsheet_id, sheet_name, start_index, end_index):
+    sheet_id = get_sheet_id(spreadsheet_id, sheet_name)
+    if isinstance(sheet_id, dict):
+        return sheet_id
+    if sheet_id is None:
+        return {"error": "Sheet not found."}
     credentials = get_credentials(spreadsheet_id)
 
     try:

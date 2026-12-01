@@ -1,10 +1,11 @@
+import {authenticatedFetch, rememberSession, authHeaders} from './instructorAuth.mjs';
 const base = (import.meta.env.VITE_COURSE_MATERIALS_API_BASE_URL || "").replace(/\/$/, "");
 const endpoint = `${base}/api/course-materials`;
 
 async function request(path, { method = "GET", body, signal } = {}) {
   let response;
   try {
-    response = await fetch(`${endpoint}${path}`, {
+    response = await authenticatedFetch(`${endpoint}${path}`, {
       method, credentials: "include", signal,
       headers: { "Content-Type": "application/json", "X-Course-Materials-Request": "1" },
       ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
@@ -16,10 +17,12 @@ async function request(path, { method = "GET", body, signal } = {}) {
   const data = await response.json().catch(() => null);
   if (!response.ok) { const error = new Error(data?.error || `Course Materials request failed (${response.status}).`); error.status = response.status; throw error; }
   if (!data || typeof data !== "object") throw new Error("Course Materials returned an invalid response. Check the backend URL.");
+  if (path === '/session') rememberSession(data);
   return data;
 }
 
 export const reviewAssetUrl = (id, path) => `${endpoint}/materials/${encodeURIComponent(id)}/assets/${path.split("/").map(encodeURIComponent).join("/")}`;
+export const getSession = (signal) => request("/session", { signal });
 export const getCatalog = (signal) => request("/catalog", { signal });
 export const listMaterials = (signal, includeDeleted = false) => request(`/materials${includeDeleted ? "?includeDeleted=1" : ""}`, { signal });
 export const getMaterial = (id, signal) => request(`/materials/${id}`, { signal });
@@ -38,7 +41,7 @@ export const publishMaterial = (id, review) => request(`/materials/${id}/publish
   reviewed: true, reviewVersion: review.version, compiledHash: review.compiledHash, approvalFingerprint: review.approvalFingerprint,
   baseManifestHash: review.baseManifestHash, baseCoursePlansHash: review.baseCoursePlansHash,
 } });
-export const signIn = (email, password) => request("/session", { method: "POST", body: { email, password } });
+export const signIn = (email, password) => request("/session", { method: "POST", body: { email, password, issueToken: true } });
 export const signOut = () => request("/session", { method: "DELETE" });
 
 export async function uploadMaterial(file, metadata, onStage, { signal } = {}) {
@@ -55,7 +58,7 @@ export async function uploadMaterial(file, metadata, onStage, { signal } = {}) {
       response = await fetch(upload.url, { method: "POST", body: form, credentials: "omit", signal });
     } else {
       response = await fetch(`${base}${upload.url}`, { method: "PUT", body: file, credentials: "include", signal,
-        headers: { "Content-Type": "application/pdf", "X-Course-Materials-Request": "1" } });
+        headers: authHeaders({ "Content-Type": "application/pdf" }) });
     }
     if (!response.ok) {
       const body = upload.method === "PUT" ? await response.json().catch(() => null) : null;

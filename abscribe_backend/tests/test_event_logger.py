@@ -472,11 +472,12 @@ class WriteFailureSwallowedTests(unittest.TestCase):
             # The Future itself must not raise either — the thread swallowed it.
             self.assertIsNone(fut.result(timeout=5))
 
-        # And the module logged a WARNING with the underlying message.
+        # Log the error category, without exposing provider-supplied messages.
         self.assertTrue(
-            any("firestore unavailable" in msg for msg in captured.output),
-            f"expected underlying error in warning, got {captured.output!r}",
+            any("RuntimeError" in msg for msg in captured.output),
+            f"expected error category in warning, got {captured.output!r}",
         )
+        self.assertFalse(any("firestore unavailable" in msg for msg in captured.output))
 
 
 class GrpcGeventHelperTests(unittest.TestCase):
@@ -1144,3 +1145,22 @@ class AppVersionResolutionTests(unittest.TestCase):
 
 if __name__ == "__main__":  # pragma: no cover
     unittest.main()
+
+
+class TestInlineServiceAccount(unittest.TestCase):
+    def test_existing_secret_json_initializes_without_a_credential_file(self):
+        from unittest.mock import patch
+        import firebase_admin
+        from firebase_admin import credentials, firestore
+        event_logger._reset_for_tests()
+        try:
+            with patch.dict(os.environ, {"GOOGLE_SERVICE_ACCOUNT_JSON": '{"type":"service_account"}'}, clear=True), \
+                 patch.object(firebase_admin, '_apps', {}), \
+                 patch.object(credentials, 'Certificate') as certificate, \
+                 patch.object(firebase_admin, 'initialize_app'), \
+                 patch.object(firestore, 'client', return_value=object()):
+                event_logger.init()
+                certificate.assert_called_once_with({"type":"service_account"})
+                self.assertTrue(event_logger.is_enabled())
+        finally:
+            event_logger._reset_for_tests()

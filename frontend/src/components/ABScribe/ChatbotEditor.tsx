@@ -1,3 +1,4 @@
+import { rememberSession } from '../../services/instructorAuth.mjs';
 import React from "react";
 import { Editor } from "@tinymce/tinymce-react";
 import TextareaAutosize from "react-textarea-autosize";
@@ -19,11 +20,8 @@ import useLLM, { OpenAIMessage } from "usellm";
 import "../../scss/chat.scss";
 import { fetchEventSource } from "@microsoft/fetch-event-source";
 
-import { API_BASE_URL } from "../../config";
-import {
-  apiHeaders,
-  handleAccessCodeUnauthorized,
-} from "../../utilities/apiHeaders";
+import { SHORT_API_BASE_URL } from "../../config";
+import {authHeaders} from '../../services/instructorAuth.mjs';
 
 export default function ChatbotEditor() {
   const [status, setStatus] = useState<Status>("idle");
@@ -55,20 +53,21 @@ export default function ChatbotEditor() {
       //   onStream: ({ message }) => setHistory([...newHistory, message]),
       // });
       let myOutput = "";
-      await fetchEventSource(`${API_BASE_URL}/chatGPT/chat`, {
+      await fetchEventSource(`${SHORT_API_BASE_URL}/chatGPT/chat`, {
         method: "POST",
-        headers: {
+        credentials: 'include',
+        headers: authHeaders({
           "Content-Type": "application/json",
-          ...apiHeaders(),
-        },
+          'X-Course-Materials-Request': '1',
+        }),
         body: JSON.stringify({
           messages: newHistory,
         }),
         openWhenHidden: true, // Keep the stream going even if the document gets hidden for a second.
         async onopen(response) {
           if (response.status === 401) {
-            handleAccessCodeUnauthorized();
-            throw new Error("Access code incorrect");
+            rememberSession({authenticated:false});
+            throw new Error("Sign in with your instructor account.");
           }
         },
         onmessage(message) {

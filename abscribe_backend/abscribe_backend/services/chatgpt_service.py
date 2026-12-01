@@ -13,12 +13,6 @@ from openai.types import ResponseFormatJSONObject, ResponseFormatText
 from pydantic import BaseModel
 
 from abscribe_backend.models.oatutor_hints import OatutorHints, OatutorQuestions
-from abscribe_backend.services.question_difficulty.difficulty_service import (
-    auto_calibrate_and_filter_questions,
-    difficulty_meta_for_api,
-    filter_questions_by_difficulty_range,
-    resolve_difficulty_filter,
-)
 
 load_dotenv()
 
@@ -101,6 +95,11 @@ def apply_difficulty_filter_to_questions(
     progress_callback=None,
 ) -> tuple[list, dict]:
     """Feature 1: calibrate + filter generated OATutor rows (one Rasch run)."""
+    # Short Lambda generation requests do not import the Python/R scoring engine.
+    from abscribe_backend.services.question_difficulty.difficulty_service import (
+        auto_calibrate_and_filter_questions, difficulty_meta_for_api,
+        filter_questions_by_difficulty_range, resolve_difficulty_filter,
+    )
     bounds = resolve_difficulty_filter(
         difficulty_filter,
         default_min_logit=DEFAULT_MIN_DIFFICULTY_LOGIT,

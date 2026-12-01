@@ -1,4 +1,25 @@
-# Getting Started with Create React App
+# PromptHive-content
+
+## AWS-connected version
+
+This repository integrates the existing PromptHive AWS services while retaining
+its content-authoring and difficulty-scoring changes. No OATutor checkout is needed.
+
+From `frontend`, use Node 22, run `npm ci`, copy `.env.example` to
+`.env.development.local`, then run `npm start`. Open the URL Vite prints and sign
+in with an existing instructor account. The local UI proxies the existing HTTPS
+backend; authors need no AWS keys or SSM tunnel. Do not put credentials in VITE_*.
+
+Generation/Sheets use the existing Lambda; difficulty uses Batch/Fargate; shared
+document storage and Course Materials use the existing EC2 host. The shared prompt
+library and research logs use the existing lab Firestore project. The normal local setup
+starts only the frontend. A separate legacy Flask setup is retained below.
+
+The optional manual GitHub Pages workflow publishes `frontend/build` at
+`https://cahlr.github.io/PromptHive-content/`. It is not triggered by pushes.
+See DEPLOYMENT.md for the preparation and approval boundary.
+
+## Legacy project background (predates this AWS integration)
 
 This project was bootstrapped with [Create React App](https://github.com/facebook/create-react-app).
 

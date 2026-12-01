@@ -11,6 +11,7 @@ from unittest import mock
 from abscribe_backend.models.oatutor_hints import OatutorQuestion
 from abscribe_backend.services import event_logger
 from abscribe_backend.services import chatgpt_service
+from abscribe_backend.services.question_difficulty import difficulty_service as difficulty_module
 from abscribe_backend.services.question_difficulty import answer_key_check as akc
 from abscribe_backend.services.question_difficulty.difficulty_service import (
     CALIBRATION_CALIBRATED,
@@ -941,7 +942,7 @@ class ChatgptServiceHookTests(unittest.TestCase):
         with mock.patch.dict(os.environ, env), mock.patch.object(
             chatgpt_service, "USE_PRECALIBRATED_DIFFICULTY_CSV", False
         ), mock.patch.object(
-            chatgpt_service, "auto_calibrate_and_filter_questions", side_effect=fake_calibrate
+            difficulty_module, "auto_calibrate_and_filter_questions", side_effect=fake_calibrate
         ), mock.patch.object(akc, "verify_answer_keys", side_effect=fake_verify) as verify:
             filtered, meta = chatgpt_service.apply_difficulty_filter_to_questions(
                 questions, {"noFilter": True}, progress_callback=lambda d, t, p: events.append(p)
@@ -1021,7 +1022,7 @@ class ChatgptServiceHookTests(unittest.TestCase):
         with mock.patch.dict(os.environ, {"QUESTION_DIFFICULTY_VERIFY_KEYS": "1"}), mock.patch.object(
             chatgpt_service, "USE_PRECALIBRATED_DIFFICULTY_CSV", False
         ), mock.patch.object(
-            chatgpt_service, "auto_calibrate_and_filter_questions", side_effect=fake_calibrate
+            difficulty_module, "auto_calibrate_and_filter_questions", side_effect=fake_calibrate
         ), mock.patch.object(akc, "verify_answer_keys", side_effect=RuntimeError("boom")):
             filtered, meta = chatgpt_service.apply_difficulty_filter_to_questions(questions, {"noFilter": True})
         self.assertEqual(filtered[1]["Answer"], "11")

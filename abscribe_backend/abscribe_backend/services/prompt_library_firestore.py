@@ -126,6 +126,27 @@ def _prompt_hints(client: Any, env: str) -> Any:
     return client.collection(ROOT_COLLECTION).document(env).collection(PROMPT_HINTS_COLLECTION)
 
 
+def _legacy_hints(client: Any, env: str) -> Any:
+    return client.collection(ROOT_COLLECTION).document(env).collection("prompt_hints")
+
+
+def _hint_ref(client: Any, env: str, doc_id: str) -> Any:
+    """Existing IDs stay in place; all newly created prompts use promptHints."""
+    canonical = _prompt_hints(client, env).document(doc_id)
+    return canonical if canonical.get(timeout=TIMEOUT_SECONDS).exists else _legacy_hints(client, env).document(doc_id)
+
+
+def _hint_snapshots(client: Any, env: str, filters: Iterable[tuple[str, Any]]) -> list:
+    filters = tuple(filters)
+    canonical = _prompt_hints(client, env)
+    snapshots = _stream_where(canonical, filters)
+    # A canonical archived record must also shadow an active legacy duplicate.
+    for snap in _stream_where(_legacy_hints(client, env), filters):
+        if not canonical.document(snap.id).get(timeout=TIMEOUT_SECONDS).exists:
+            snapshots.append(snap)
+    return snapshots
+
+
 def _scratchpads(client: Any, env: str) -> Any:
     return client.collection(ROOT_COLLECTION).document(env).collection(SCRATCHPAD_COLLECTION)
 
@@ -204,6 +225,14 @@ def _sort_key(doc: dict) -> tuple:
 
 def _snapshot_to_dict(snapshot: Any) -> dict:
     data = dict(snapshot.to_dict() or {})
+    aliases = {"likedUsers": ("liked_users",), "parentId": ("parent_id", "parent"),
+               "childrenIds": ("children_ids", "children"), "scratchpadId": ("scratchpad_id",)}
+    for target, sources in aliases.items():
+        if target not in data:
+            for source in sources:
+                if source in data:
+                    data[target] = data[source]
+                    break
     data["_docId"] = snapshot.id
     return data
 
@@ -224,7 +253,7 @@ def _normalise_messages(messages: Any) -> list[dict]:
 
 
 def _validate(user_messages: list, user_id: Any, is_textbook_level: bool, lesson_name: Any) -> None:
-    if not user_messages:
+    if not user_messages or not any(str(message.get("content") or "").strip() for message in user_messages):
         raise ValueError("please provide non empty user messages")
     if not user_id:
         raise ValueError("no user-id provided")
@@ -385,8 +414,8 @@ def commit_prompt_hint(json: dict) -> dict:
     batch = client.batch()
 
     # Archive the user's previous ACTIVE prompt for the same sheet + lesson.
-    previous = _stream_where(
-        hints,
+    previous = _hint_snapshots(
+        client, env,
         (
             ("userId", fields["userId"]),
             ("lessonName", fields["lessonName"]),
@@ -402,9 +431,11 @@ def commit_prompt_hint(json: dict) -> dict:
     parent_missing = False
 
     if parent_id is not None:
-        parent_ref = hints.document(parent_id)
-        if _resolve_parent(parent_ref, "parent prompt", parent_id) is not None:
-            batch.update(parent_ref, {"childrenIds": _array_union([new_id])})
+        parent_ref = _hint_ref(client, env, parent_id)
+        parent_snapshot = _resolve_parent(parent_ref, "parent prompt", parent_id)
+        if parent_snapshot is not None:
+            existing_children = _snapshot_to_dict(parent_snapshot).get("childrenIds") or []
+            batch.update(parent_ref, {"childrenIds": _array_union([*existing_children, new_id])})
         else:
             parent_id = None
             parent_missing = True
@@ -444,8 +475,8 @@ def get_active_prompt_hints(spreadsheet_id: str, lesson_name: Optional[str]) -> 
     client, env = _require_client()
     if not lesson_name:
         lesson_name = None
-    snaps = _stream_where(
-        _prompt_hints(client, env),
+    snaps = _hint_snapshots(
+        client, env,
         (
             ("spreadsheetId", spreadsheet_id),
             ("status", STATUS_ACTIVE),
@@ -461,9 +492,9 @@ def toggle_like_prompt_hint(prompt_id: str, user_id: str) -> None:
     prompt_id = _clean_id(prompt_id)
     if prompt_id is None:
         raise ValueError("no promptId provided")
-    ref = _prompt_hints(client, env).document(prompt_id)
+    ref = _hint_ref(client, env, prompt_id)
     snap = _get_existing(ref, "prompt", prompt_id)
-    liked = list((snap.to_dict() or {}).get("likedUsers") or [])
+    liked = list(_snapshot_to_dict(snap).get("likedUsers") or [])
     if user_id in liked:
         liked.remove(user_id)
     else:
@@ -476,7 +507,7 @@ def update_lessons_tested_on_prompt_hint(prompt_id: str, new_lessons_tested: lis
     prompt_id = _clean_id(prompt_id)
     if prompt_id is None:
         raise ValueError("no promptId provided")
-    ref = _prompt_hints(client, env).document(prompt_id)
+    ref = _hint_ref(client, env, prompt_id)
     _get_existing(ref, "prompt", prompt_id)
     lessons = [str(x) for x in (new_lessons_tested or [])]
     if not lessons:
@@ -486,7 +517,7 @@ def update_lessons_tested_on_prompt_hint(prompt_id: str, new_lessons_tested: lis
 
 def visualize_prompt_tree(spreadsheet_id: str) -> list[dict]:
     client, env = _require_client()
-    snaps = _stream_where(_prompt_hints(client, env), (("spreadsheetId", spreadsheet_id),))
+    snaps = _hint_snapshots(client, env, (("spreadsheetId", spreadsheet_id),))
     docs = [_snapshot_to_dict(s) for s in snaps]
     return _build_tree(docs, id_of=lambda d: d["_docId"], parent_key="parentId")
 
@@ -499,7 +530,7 @@ def trace_prompt(prompt_id: str) -> list[dict]:
     current = _clean_id(prompt_id)
     while current is not None and current not in visited:
         visited.add(current)
-        snap = _get_existing(hints.document(current), "prompt", current)
+        snap = _get_existing(_hint_ref(client, env, current), "prompt", current)
         doc = _snapshot_to_dict(snap)
         trace.append(_prompt_hint_to_json(doc))
         current = _clean_id(doc.get("parentId"))
@@ -511,7 +542,7 @@ def archive_prompt(prompt_id: str, user_id: str) -> dict:
     prompt_id = _clean_id(prompt_id)
     if prompt_id is None:
         raise ValueError("no promptId provided")
-    ref = _prompt_hints(client, env).document(prompt_id)
+    ref = _hint_ref(client, env, prompt_id)
     snap = _get_existing(ref, "prompt", prompt_id)
     owner = (snap.to_dict() or {}).get("userId")
     if str(owner) != str(user_id):
@@ -523,7 +554,7 @@ def archive_prompt(prompt_id: str, user_id: str) -> dict:
 def archive_all_prompts(spreadsheet_id: str) -> int:
     """Archive (admin) every prompt for a spreadsheet. Returns the count."""
     client, env = _require_client()
-    snaps = _stream_where(_prompt_hints(client, env), (("spreadsheetId", spreadsheet_id),))
+    snaps = _hint_snapshots(client, env, (("spreadsheetId", spreadsheet_id),))
     total = 0
     pending = 0
     batch = client.batch()
@@ -545,15 +576,15 @@ def archive_with_admin(prompt_id: str) -> None:
     prompt_id = _clean_id(prompt_id)
     if prompt_id is None:
         raise ValueError("no promptId provided")
-    ref = _prompt_hints(client, env).document(prompt_id)
+    ref = _hint_ref(client, env, prompt_id)
     _get_existing(ref, "prompt", prompt_id)
     _update(ref, {"status": STATUS_ARCHIVE_ADMIN})
 
 
 def get_all_active_prompts(spreadsheet_id: str) -> list[dict]:
     client, env = _require_client()
-    snaps = _stream_where(
-        _prompt_hints(client, env),
+    snaps = _hint_snapshots(
+        client, env,
         (("spreadsheetId", spreadsheet_id), ("status", STATUS_ACTIVE)),
     )
     docs = sorted((_snapshot_to_dict(s) for s in snaps), key=_sort_key)

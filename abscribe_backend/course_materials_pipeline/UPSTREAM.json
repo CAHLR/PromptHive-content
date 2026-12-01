@@ -2,12 +2,12 @@
   "source": "OATutor aws/aiAgentGeneration",
   "copied": "2026-10-15",
   "files": {
-    "document-context.mjs": "48dca7ce9084a6a066f3d126cafb4a2c3d8e3b09826f9bf2689cf41bc026c4c7",
+    "document-context.mjs": "51e71da460148af372eab721aefd1ffd0788d22ac55388c02cfa93ca0d45bb67",
     "document-id-utils.mjs": "bca5c398756253844fc70d0467ede6efd53761d0a76d2a16b0ab086ec818714b",
     "scripts/bda-client.mjs": "e5381018a29b95749c342ea9e6368a69a99d72d57e90a1949f7ebd62c48a7c72",
     "scripts/compile-documents.mjs": "6975a924ffa4901f3456d23af34d9b08d0f02819d2cba0c087b5b1ddeae9ba23",
     "scripts/course-materials-cli.mjs": "cdaecc89a40dc415620845e7acb1a928719bc0d6acc4e61147fdcfec5a590c7c",
-    "scripts/embed-documents.mjs": "d8eb48e7250c1a2b4b72f8a3bc93064294d0ff3076e4a4b89659b997fb3f4423",
+    "scripts/embed-documents.mjs": "1452bcf2f6504f47f086fee720d62ae1fa6cf420cd19020eb282bdbb7a1b5c64",
     "scripts/providers/bedrock-provider.mjs": "0e53fe8f4e90a2dc39e621d52b312eb8d19c16aa9851ce791d82293ee21c7ff2",
     "scripts/providers/llm-provider.mjs": "3592562992bffd89beefeb5f03f1b5a149dbf385b8b4f572dc20cb463bc6702b",
     "scripts/providers/openai-provider.mjs": "e3cc2bcfd1068c61b266ec38ea8ba21253f55b1a1c5088fece2f5b83446a3104",
@@ -23,5 +23,15 @@
   },
   "schemas": {
     "learning-object.schema.json": "4208bed830d1b2c9ad79bd35221868e117d811c8f7e0f87717a3c620425f9313"
-  }
+  },
+  "updates": [
+    {
+      "date": "2026-11-10",
+      "files": [
+        "document-context.mjs",
+        "scripts/embed-documents.mjs"
+      ],
+      "reason": "Keep runtime chunking and embedding inputs aligned with the OATutor reading-context fix."
+    }
+  ]
 }

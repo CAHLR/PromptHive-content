@@ -61,7 +61,7 @@ def authorize():
     origin = request.headers.get("Origin")
     if dev_requested and not local:
         raise MaterialError("Local development access is restricted to this computer.", 403)
-    if request.path.endswith("/session"):
+    if request.endpoint == 'course_materials.instructor_session':
         if request.method != "GET":
             check_origin()
         return None
@@ -82,7 +82,8 @@ def authorize():
         session_secret = os.environ.get("COURSE_MATERIALS_SECRET_KEY", "")
         provisioned = session_account(get_store()) if len(session_secret) >= 32 and current_app.secret_key == session_secret else None
         if provisioned and provisioned["active"]:
-            g.material_user, g.material_courses = provisioned["id"], provisioned["courses"]
+            g.material_user = provisioned["id"]
+            g.material_courses = None if provisioned["admin"] else provisioned["courses"]
             if request.method not in ("GET", "HEAD"):
                 check_origin()
             g.material_local = False
@@ -115,6 +116,8 @@ def instructor_session():
     if current_app.secret_key != os.environ["COURSE_MATERIALS_SECRET_KEY"]:
         raise MaterialError("The server session secret is not initialized correctly.", 503)
     if request.method == "DELETE":
+        from .services.course_materials_auth import revoke_token
+        revoke_token(get_store())
         session.clear()
         return jsonify(authenticated=False)
     if request.method == "POST":
@@ -124,7 +127,12 @@ def instructor_session():
         actor = authenticate(get_store(), data["email"], data["password"], request.remote_addr)
     else:
         actor = session_account(get_store())
-    return jsonify(authenticated=bool(actor and actor["active"]), email=actor["id"] if actor else None)
+    response = {"authenticated": bool(actor and actor["active"]), "email": actor["id"] if actor else None}
+    if request.method == 'POST' and data.get('issueToken') is True:
+        from .services.course_materials_auth import issue_token
+        response['accessToken'] = issue_token(get_store(), actor['id'])
+        response['expiresIn'] = 28800
+    return jsonify(response)
 
 
 def available():
@@ -147,6 +155,8 @@ def material(material_id):
     record = get_store().get(material_id)
     if not visible(record) or record.get("deletedAt"):
         raise MaterialError("Material not found.", 404)
+    if record.get("imported") and request.method not in ("GET", "HEAD", "DELETE"):
+        raise MaterialError("Imported CLI materials are read-only. Import does not approve reprocessing or publication.", 409)
     return record
 
 
@@ -164,6 +174,9 @@ def public_record(record, caps=None):
         "approve": record["status"] == "awaiting_review" and bool(record["lessonIds"]),
         "publish": record["status"] in ("awaiting_review", "ready_to_publish") and bool(record["lessonIds"]) and caps["publishEnabled"],
     }
+    if record.get("imported"):
+        result["actions"] = {key: False for key in result["actions"]}
+        result["actions"].update(review=bool(record.get("reviewAvailable")), delete=True)
     return result
 
 
@@ -210,7 +223,7 @@ def delete_material(material_id):
         raise MaterialError("Recover this material's interrupted compilation before deleting it.", 409)
     # Recoverable deletion: retain private source, artifacts and publication receipts.
     # Never mutate runtime S3, shared manifest, or course bindings from this action.
-    get_store().change(material_id, ("uploaded", "cancelled", "failed", "awaiting_review", "ready_to_publish", "published"), {"deletedAt": time.time()})
+    get_store().change(material_id, ("uploaded", "cancelled", "failed", "awaiting_review", "ready_to_publish", "published", "imported"), {"deletedAt": time.time()})
     return jsonify(deleted=True, runtimeUnchanged=True)
 
 
@@ -544,13 +557,31 @@ def publish(material_id):
 
 def create_local_app():
     app = Flask(__name__)
+    if os.environ.get('PROMPTHIVE_TRUST_PROXY') == '1':
+        from werkzeug.middleware.proxy_fix import ProxyFix
+        # Enable only behind the restricted HTTPS ingress; never trust forwarded Host.
+        app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=0, x_host=0)
     app.config["MAX_CONTENT_LENGTH"] = 26 * 1024 * 1024
     app.secret_key = os.environ.get("COURSE_MATERIALS_SECRET_KEY")
     app.config.update(SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_DOMAIN=False, SESSION_COOKIE_SAMESITE="Lax", SESSION_COOKIE_SECURE=os.environ.get("COURSE_MATERIALS_LOCAL_DEV") != "1", PERMANENT_SESSION_LIFETIME=28800)
     origins = ["http://localhost:5173", "http://127.0.0.1:5173", "http://localhost:5174", "http://127.0.0.1:5174"] + list(filter(None, os.environ.get("COURSE_MATERIALS_ALLOWED_ORIGINS", "").split(",")))
     CORS(app, origins=origins,
-         supports_credentials=True, allow_headers=["Content-Type", "X-Course-Materials-Request"])
+         supports_credentials=True, allow_headers=["Content-Type", "X-Course-Materials-Request", "Authorization"])
+    @app.after_request
+    def private_responses(response):
+        response.headers['Cache-Control'] = 'no-store'
+        return response
     app.register_blueprint(course_materials)
+    from .api_gateway import blueprint as gateway_blueprint
+    app.register_blueprint(gateway_blueprint())
+    if os.environ.get("PROMPTHIVE_SHARED_ENABLED") == "1":
+        from mongoengine import connect
+        from .shared_api import shared
+        uri = os.environ.get("PROMPTHIVE_MONGO_URI")
+        if not uri:
+            raise RuntimeError("PROMPTHIVE_MONGO_URI is required for shared storage")
+        connect(host=uri, serverSelectionTimeoutMS=5000, connectTimeoutMS=5000)
+        app.register_blueprint(shared)
     return app
 
 

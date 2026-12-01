@@ -13,10 +13,10 @@ export let recipeService = {
     },
     // We lowkey don't need to do anything with the promises. We're just signalling the back-end, I think.
     deleteRecipe(recipe_id) {
-        (apiClient.delete(`/recipes/delete/${recipe_id}`));
+        return apiClient.delete(`/recipes/delete/${recipe_id}`);
     },
     createRecipe(id, name, prompt, homeDocumentId) {
-        apiClient.post(`/recipes/create`, {
+        return apiClient.post(`/recipes/create`, {
             id: id,
             name: name,
             prompt: prompt,
@@ -24,7 +24,7 @@ export let recipeService = {
         });
     },
     updateRecipe(recipe_id, new_name, new_prompt) {
-        apiClient.post(`/recipes/update`, {
+        return apiClient.post(`/recipes/update`, {
             recipe_id: recipe_id,
             new_name: new_name,
             new_prompt: new_prompt

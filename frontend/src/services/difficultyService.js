@@ -1,10 +1,12 @@
+import { authHeaders as apiHeaders, rememberSession } from './instructorAuth.mjs';
 import { fetchEventSource } from "@microsoft/fetch-event-source";
 import apiClient from "./abscribeAPI";
-import { API_BASE_URL } from "../config";
-import {
-  apiHeaders,
-  handleAccessCodeUnauthorized,
-} from "../utilities/apiHeaders";
+import { API_BASE_URL, DIFFICULTY_JOBS_API_BASE_URL, CLOUD_ONLY } from "../config";
+import { runDifficultyJob } from "./cloudDifficultyJobs.mjs";
+
+const confirmCloudRetry = () => window.confirm(
+  "The saved AWS scoring job failed. Start a new run? This repeats model calls and may incur charges."
+);
 
 /** Long enough for multi-lesson calibrate with include-existing (15+ min runs observed). */
 export const DIFFICULTY_REQUEST_TIMEOUT_MS = 1_800_000;
@@ -61,6 +63,11 @@ function wrapDifficultyRequestError(error) {
  * ``onProgress({ phase, done, total, message })`` is called for progress events.
  */
 async function postDifficultySse(path, body, { onProgress } = {}) {
+  if (CLOUD_ONLY && !DIFFICULTY_JOBS_API_BASE_URL) throw new Error("AWS difficulty jobs are not configured; campus fallback is disabled.");
+  if (DIFFICULTY_JOBS_API_BASE_URL) {
+    const kind = path.endsWith("score-existing-questions") ? "score" : "calibrate";
+    return runDifficultyJob(DIFFICULTY_JOBS_API_BASE_URL, {kind, ...body}, {onProgress, confirmRetry: confirmCloudRetry});
+  }
   const controller = new AbortController();
   const timeoutId = setTimeout(() => {
     controller.abort();
@@ -83,7 +90,7 @@ async function postDifficultySse(path, body, { onProgress } = {}) {
       openWhenHidden: true,
       async onopen(response) {
         if (response.status === 401) {
-          handleAccessCodeUnauthorized();
+          rememberSession({authenticated:false});
           throw new Error(
             `Difficulty request failed (${response.status} ${response.statusText})`
           );
@@ -171,6 +178,7 @@ async function postDifficultySse(path, body, { onProgress } = {}) {
  */
 export async function scoreExistingQuestions(questions, options = {}) {
   const body = { questions };
+  if (options.loggingContext) body.loggingContext = options.loggingContext;
   if (options.nRespondents != null && options.nRespondents !== "") {
     body.nRespondents = Number(options.nRespondents);
   }
@@ -222,6 +230,11 @@ export async function calibrateGeneratedQuestionsJson(
   const body = { questions, difficultyFilter };
   attachLoggingContext(body, options);
   try {
+    if (CLOUD_ONLY && !DIFFICULTY_JOBS_API_BASE_URL) throw new Error("AWS difficulty jobs are not configured; campus fallback is disabled.");
+    if (DIFFICULTY_JOBS_API_BASE_URL) {
+      return assertCalibrationResponse(await runDifficultyJob(DIFFICULTY_JOBS_API_BASE_URL,
+        {kind: "calibrate", ...body}, {confirmRetry: confirmCloudRetry}), "AWS calibration");
+    }
     const response = await apiClient.post(
       "/chatGPT/calibrate-generated-questions",
       body,
@@ -247,6 +260,7 @@ export async function calibrateGeneratedQuestionsJson(
  */
 function attachLoggingContext(body, options) {
   if (!body || !options) return;
+  if (options.loggingContext) body.loggingContext = { ...options.loggingContext, ...body.loggingContext };
   const fields = [
     "generationRunId",
     "userId",
@@ -264,6 +278,7 @@ function attachLoggingContext(body, options) {
   for (const name of fields) {
     if (options[name] !== undefined) {
       body[name] = options[name];
+      body.loggingContext = { ...body.loggingContext, [name]: options[name] };
     }
   }
 }

@@ -1,0 +1,56 @@
+name: Deploy frontend to GitHub Pages
+# Manual only: integration does not publish the site on push or change visibility.
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: pages
+  cancel-in-progress: false
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require the permitted deployment branch
+        run: |
+          if [ "$GITHUB_REF" != "refs/heads/gh-pages" ]; then
+            echo 'Select gh-pages when running this workflow. It builds reviewed main.'
+            exit 1
+          fi
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: main
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+        working-directory: frontend
+      - run: npm run test:course-materials
+        working-directory: frontend
+      - run: npm run build
+        working-directory: frontend
+        env:
+          VITE_PROMPTHIVE_CLOUD_ONLY: '1'
+          VITE_PROMPTHIVE_SHORT_API_BASE_URL: https://d314a7f4agzoc4.cloudfront.net/aws-api
+          VITE_PROMPTHIVE_JOBS_API_BASE_URL: https://d314a7f4agzoc4.cloudfront.net/aws-api
+          VITE_PROMPTHIVE_SHARED_API_BASE_URL: https://d314a7f4agzoc4.cloudfront.net/api/shared
+          VITE_COURSE_MATERIALS_API_BASE_URL: https://d314a7f4agzoc4.cloudfront.net
+      - uses: actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa # v3
+        with:
+          path: frontend/build
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/configure-pages@983d7736d9b0ae728b81ab479565c72886d7745b # v5
+      - name: Deploy
+        id: deployment
+        uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e # v4

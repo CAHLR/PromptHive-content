@@ -25,11 +25,13 @@ so tests can inject a fake Firestore client without touching the real SDK.
 from __future__ import annotations
 
 import hashlib
+import json
 import logging
 import os
 import subprocess
 import threading
 from concurrent.futures import Future, ThreadPoolExecutor
+from concurrent.futures import TimeoutError as FutureTimeout
 from pathlib import Path
 from typing import Any, Iterable, Optional
 
@@ -209,10 +211,13 @@ def init() -> None:
         cred_path = (
             os.environ.get("FIREBASE_SERVICE_ACCOUNT_PATH")
             or os.environ.get("GOOGLE_APPLICATION_CREDENTIALS")
+            or os.environ.get("GOOGLE_SERVICE_ACCOUNT_FILE")
             or ""
         ).strip()
 
-        if not cred_path:
+        inline_credentials = os.environ.get("GOOGLE_SERVICE_ACCOUNT_JSON", "").strip()
+
+        if not cred_path and not inline_credentials:
             logger.warning(
                 "event_logger: Firestore logging disabled "
                 "(FIREBASE_SERVICE_ACCOUNT_PATH / GOOGLE_APPLICATION_CREDENTIALS "
@@ -230,7 +235,7 @@ def init() -> None:
             from firebase_admin import credentials, firestore  # type: ignore
 
             if not firebase_admin._apps:
-                firebase_admin.initialize_app(credentials.Certificate(cred_path))
+                firebase_admin.initialize_app(credentials.Certificate(cred_path or json.loads(inline_credentials)))
             _client = firestore.client()
             _server_timestamp_sentinel = firestore.SERVER_TIMESTAMP
             _enabled = True
@@ -242,7 +247,7 @@ def init() -> None:
             )
         except Exception as exc:  # pragma: no cover - exercised in integration
             logger.warning(
-                "event_logger: initialisation failed, logging disabled: %s", exc
+                "event_logger: initialisation failed, logging disabled (%s)", type(exc).__name__
             )
             _enabled = False
             _client = None
@@ -274,10 +279,10 @@ def get_app_version() -> Optional[str]:
 # ---------------------------------------------------------------------------
 # Low-level write
 # ---------------------------------------------------------------------------
-def _write_document(collection: str, payload: dict) -> None:
+def _write_document(collection: str, payload: dict) -> Optional[bool]:
     """Perform the actual Firestore write. Runs on a background thread."""
     if _client is None:
-        return
+        return None
 
     try:
         doc_ref = (
@@ -288,9 +293,9 @@ def _write_document(collection: str, payload: dict) -> None:
         )
     except Exception as exc:
         logger.warning(
-            "event_logger: could not build doc ref for %s: %s", collection, exc
+            "event_logger: could not build doc ref for %s (%s)", collection, type(exc).__name__
         )
-        return
+        return None
 
     try:
         try:
@@ -299,10 +304,12 @@ def _write_document(collection: str, payload: dict) -> None:
             # Older google-cloud-firestore clients (and test fakes) may not
             # accept a `timeout` kwarg on `set`. Fall back to a plain set.
             doc_ref.set(payload)
+        return True
     except Exception as exc:
         logger.warning(
-            "event_logger: write to %s failed: %s", collection, exc
+            "event_logger: write to %s failed (%s)", collection, type(exc).__name__
         )
+        return None
 
 
 def log_event(collection: str, payload: dict) -> Optional[Future]:
@@ -317,8 +324,22 @@ def log_event(collection: str, payload: dict) -> Optional[Future]:
     try:
         return _executor.submit(_write_document, collection, dict(payload))
     except Exception as exc:  # pragma: no cover - defensive
-        logger.warning("event_logger: executor submit failed: %s", exc)
+        logger.warning("event_logger: executor submit failed (%s)", type(exc).__name__)
         return None
+
+
+def confirm_write(future) -> str:
+    """Finish the bounded write before Lambda freezes or a Batch process exits."""
+    if future is None:
+        return 'disabled'
+    try:
+        return 'saved' if future.result(timeout=WRITE_TIMEOUT_SECONDS + 2) else 'failed'
+    except FutureTimeout:
+        logger.warning('event_logger: write did not finish before the confirmation deadline')
+        return 'unconfirmed'
+    except Exception as exc:
+        logger.warning('event_logger: write not confirmed (%s)', type(exc).__name__)
+        return 'failed'
 
 
 # ---------------------------------------------------------------------------

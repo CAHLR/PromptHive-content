@@ -1,0 +1,83 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: HTTPS API entry to the existing PromptHive host. No frontend hosting or public origin port.
+Parameters:
+  InstanceArn:
+    Type: String
+    AllowedPattern: '^arn:aws:ec2:us-west-[12]:[0-9]{12}:instance/i-[a-f0-9]+$'
+  PrivateDnsName:
+    Type: String
+    AllowedPattern: '^ip-[a-z0-9.-]+\.compute\.internal$'
+  OriginSecurityGroup:
+    Type: AWS::EC2::SecurityGroup::Id
+  CloudFrontPrefixList:
+    Type: String
+    AllowedPattern: '^pl-[a-f0-9]+$'
+    Description: Existing regional com.amazonaws.global.cloudfront.origin-facing managed prefix list.
+  ServiceSecurityGroup:
+    Type: String
+    Default: ''
+    AllowedPattern: '^$|^sg-[a-f0-9]+$'
+    Description: After origin creation, use its AWS-managed CloudFront-VPCOrigins-Service-SG to narrow the bootstrap rule.
+Conditions:
+  ServiceGroupKnown: !Not [!Equals [!Ref ServiceSecurityGroup, '']]
+Resources:
+  OriginIngress:
+    Type: AWS::EC2::SecurityGroupIngress
+    Properties:
+      GroupId: !Ref OriginSecurityGroup
+      IpProtocol: tcp
+      FromPort: 8082
+      ToPort: 8082
+      SourcePrefixListId: !If [ServiceGroupKnown, !Ref AWS::NoValue, !Ref CloudFrontPrefixList]
+      SourceSecurityGroupId: !If [ServiceGroupKnown, !Ref ServiceSecurityGroup, !Ref AWS::NoValue]
+      Description: CloudFront private-origin access only; no Internet-wide API port.
+  Origin:
+    Type: AWS::CloudFront::VpcOrigin
+    DependsOn: OriginIngress
+    Properties:
+      VpcOriginEndpointConfig:
+        Arn: !Ref InstanceArn
+        Name: !Sub '${AWS::StackName}-origin'
+        HTTPPort: 8082
+        HTTPSPort: 443
+        OriginProtocolPolicy: http-only
+  Api:
+    Type: AWS::CloudFront::Distribution
+    Properties:
+      DistributionConfig:
+        Enabled: true
+        Comment: PromptHive authenticated API; caching disabled, frontend remains local.
+        HttpVersion: http2
+        IPV6Enabled: true
+        PriceClass: PriceClass_100
+        ViewerCertificate: {CloudFrontDefaultCertificate: true}
+        Origins:
+          - Id: ExistingPromptHive
+            DomainName: !Ref PrivateDnsName
+            ConnectionAttempts: 1
+            ConnectionTimeout: 10
+            VpcOriginConfig:
+              VpcOriginId: !GetAtt Origin.Id
+              OriginReadTimeout: 120
+              OriginKeepaliveTimeout: 5
+        DefaultCacheBehavior:
+          TargetOriginId: ExistingPromptHive
+          ViewerProtocolPolicy: https-only
+          AllowedMethods: [GET, HEAD, OPTIONS, POST, PUT, PATCH, DELETE]
+          CachedMethods: [GET, HEAD]
+          # AWS managed CachingDisabled / AllViewerExceptHostHeader policies.
+          CachePolicyId: 4135ea2d-6df8-44a3-9df3-4b5a84be39ad
+          OriginRequestPolicyId: b689b0a8-53d0-40ab-baf2-68738e2966ac
+          Compress: false
+        CustomErrorResponses:
+          - {ErrorCode: 403, ErrorCachingMinTTL: 0}
+          - {ErrorCode: 404, ErrorCachingMinTTL: 0}
+          - {ErrorCode: 500, ErrorCachingMinTTL: 0}
+          - {ErrorCode: 502, ErrorCachingMinTTL: 0}
+          - {ErrorCode: 503, ErrorCachingMinTTL: 0}
+          - {ErrorCode: 504, ErrorCachingMinTTL: 0}
+Outputs:
+  ApiUrl:
+    Value: !Sub 'https://${Api.DomainName}'
+  DistributionId:
+    Value: !Ref Api

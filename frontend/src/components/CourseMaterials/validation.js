@@ -32,6 +32,7 @@ export function formatFileSize(bytes) {
 }
 
 export const STATUS_LABELS = {
+  imported: "Imported",
   cancelled: "Cancelled", uploading: "Awaiting upload", uploaded: "Uploaded", queued: "Queued", extracting: "Extracting",
   compiling: "Compiling", validating: "Validating", awaiting_review: "Awaiting review",
   publish_queued: "Publishing queued", publication_uncertain: "Verification pending", ready_to_publish: "Reviewed · not published", publishing: "Publishing", published: "Published", failed: "Failed",

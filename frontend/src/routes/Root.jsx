@@ -8,14 +8,14 @@ import Navbar from "react-bootstrap/Navbar";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import { faFilePen } from "@fortawesome/free-solid-svg-icons";
 import Button from "react-bootstrap/esm/Button";
-import AccessCodeGate from "../components/AccessCodeGate";
+import InstructorAccess from "../components/InstructorAccess";
 
 export default function Navigation() {
   return (
-    <AccessCodeGate>
+    <InstructorAccess>
       <div>
         <Outlet />
       </div>
-    </AccessCodeGate>
+    </InstructorAccess>
   );
 }

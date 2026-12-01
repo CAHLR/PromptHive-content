@@ -1,0 +1,17 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Effect": "Allow",
+      "Action": "lambda:InvokeFunctionUrl",
+      "Resource": "REPLACE_WITH_PROMPTHIVE_API_FUNCTION_ARN",
+      "Condition": {"StringEquals": {"lambda:FunctionUrlAuthType": "AWS_IAM"}}
+    },
+    {
+      "Effect": "Allow",
+      "Action": "lambda:InvokeFunction",
+      "Resource": "REPLACE_WITH_PROMPTHIVE_API_FUNCTION_ARN",
+      "Condition": {"Bool": {"lambda:InvokedViaFunctionUrl": "true"}}
+    }
+  ]
+}

@@ -12,6 +12,32 @@ from abscribe_backend.services.course_materials import MaterialError, MaterialSt
 PDF = b"%PDF-1.4\n% TEST ONLY: minimal upload signature fixture\n%%EOF\n"
 
 
+def test_disabled_host_preserves_queued_jobs_and_selective_claims(setup):
+    first, second = uploaded(setup), uploaded(setup)
+    store = MaterialStore(setup.data)
+    store.change(first, ("uploaded",), {"status": "queued"})
+    store.change(second, ("uploaded",), {"status": "publish_queued"})
+    assert store.claim(()) is None
+    assert store.get(first)["status"] == "queued"
+    assert store.get(second)["status"] == "publish_queued"
+    record, token = store.claim(("publish_queued",))
+    assert record["id"] == second and record["status"] == "publishing"
+    assert store.get(first)["status"] == "queued"
+
+
+def test_disabled_host_preserves_interrupted_publication(setup):
+    material_id = uploaded(setup)
+    store = MaterialStore(setup.data)
+    store.change(material_id, ("uploaded",), {"status": "publish_queued"})
+    store.claim()
+    with store.connect() as db:
+        db.execute("UPDATE materials SET lease=0 WHERE id=?", (material_id,))
+    assert store.claim(()) is None
+    assert store.get(material_id)["status"] == "publishing"
+    record, token = store.claim(("publish_queued",))
+    assert record["id"] == material_id and record["status"] == "publishing"
+
+
 @pytest.fixture
 def setup(tmp_path, monkeypatch):
     root = tmp_path / "pipeline"
@@ -353,6 +379,81 @@ def test_provisioned_login_scopes_revocation_and_csrf(setup, monkeypatch):
     assert setup.client.post("/api/course-materials/materials", headers=headers, json=setup.metadata).status_code == 403
     with store.connect() as db: db.execute("UPDATE instructors SET active=0")
     assert setup.client.get("/api/course-materials/catalog").status_code == 401
+
+
+@pytest.mark.parametrize('administrator', [False, True])
+def test_explicit_standalone_admin_grant_and_revocation(setup, monkeypatch, administrator):
+    from werkzeug.security import generate_password_hash
+    from abscribe_backend.services.course_materials_auth import ensure_accounts, account, approval_authorized
+    monkeypatch.setenv('COURSE_MATERIALS_LOCAL_DEV', '0')
+    secret = 'TEST-ONLY-ADMIN-SESSION-' * 3
+    monkeypatch.setenv('COURSE_MATERIALS_SECRET_KEY', secret)
+    setup.app.secret_key = secret
+    store = MaterialStore(setup.data)
+    ensure_accounts(store)
+    # Hosted upload provisioning is mocked only in this isolated authorization test.
+    monkeypatch.setenv('COURSE_MATERIALS_UPLOAD_BUCKET', 'TEST-ONLY')
+    monkeypatch.setattr(api, 'available', lambda: {**setup.catalog['capabilities'], 'uploadEnabled': True, 'uploadMode': 's3'})
+    monkeypatch.setattr(api, 's3_client', lambda: SimpleNamespace(generate_presigned_post=lambda **kw: {'url': 'https://TEST-ONLY.invalid', 'fields': {'key': kw['Key']}}))
+    with store.connect() as db:
+        db.execute('INSERT INTO instructors VALUES (?,?,?,1)', ('admin@example.test', generate_password_hash('test password'), '[]'))
+        if administrator:
+            db.execute('INSERT INTO instructor_admins VALUES (?)', ('admin@example.test',))
+    headers = {'Origin': 'http://localhost', 'X-Course-Materials-Request': '1'}
+    login = setup.client.post('/api/course-materials/session', headers=headers, json={'email': 'admin@example.test', 'password': 'test password', 'admin': True})
+    assert login.status_code == 200
+    assert account(store, 'admin@example.test')['admin'] is administrator
+    catalog = setup.client.get('/api/course-materials/catalog').json
+    assert bool(catalog['courses']) is administrator
+    record = {'courseName': 'A future course', 'approval': {'approvedBy': 'admin@example.test'}}
+    assert approval_authorized(store, record) is administrator
+    draft = {**setup.metadata, 'newCourse': {'courseName': 'Admin course', 'lessons': ['Intro']}, 'courseId': '__new__', 'lessonIds': []}
+    response = setup.client.post('/api/course-materials/materials', headers=headers, json=draft)
+    assert response.status_code == (201 if administrator else 403)
+    with store.connect() as db:
+        db.execute('DELETE FROM instructor_admins')
+    assert setup.client.get('/api/course-materials/catalog').json['courses'] == []
+    assert not approval_authorized(store, record)
+    with store.connect() as db:
+        db.execute('UPDATE instructors SET active=0')
+    assert setup.client.get('/api/course-materials/catalog').status_code == 401
+
+
+def test_admin_cli_explicit_grant_downgrade_and_revoke(setup, monkeypatch):
+    import sys
+    from abscribe_backend.services import course_materials_auth as auth
+    monkeypatch.setattr(auth.getpass, 'getpass', lambda prompt: 'TEST-only-password-123')
+    monkeypatch.setattr(sys, 'argv', ['account', 'admin@example.test', '--admin'])
+    auth.main()
+    store = MaterialStore(setup.data)
+    assert auth.account(store, 'admin@example.test')['admin']
+    monkeypatch.setattr(sys, 'argv', ['account', 'admin@example.test', '--course', 'Test Algebra'])
+    auth.main()
+    user = auth.account(store, 'admin@example.test')
+    assert not user['admin'] and user['courses'] == ['Test Algebra']
+    monkeypatch.setattr(sys, 'argv', ['account', 'admin@example.test', '--revoke'])
+    auth.main()
+    assert not auth.account(store, 'admin@example.test')['active']
+
+
+@pytest.mark.parametrize('password,confirmation,error', [('short','short',None), ('','', 'cannot be empty'), ('short','different','confirmation failed')])
+def test_account_cli_password_confirmation_without_length_minimum(setup, monkeypatch, password, confirmation, error):
+    import sys
+    from werkzeug.security import check_password_hash
+    from abscribe_backend.services import course_materials_auth as auth
+    answers = iter([password, confirmation])
+    monkeypatch.setattr(auth.getpass, 'getpass', lambda prompt: next(answers))
+    monkeypatch.setattr(sys, 'argv', ['account', 'password-test@example.test', '--admin'])
+    store = MaterialStore(setup.data)
+    if error:
+        with pytest.raises(SystemExit, match=error):
+            auth.main()
+        assert auth.account(store, 'password-test@example.test') is None
+    else:
+        auth.main()
+        with store.connect() as db:
+            saved = db.execute('SELECT password_hash FROM instructors WHERE id=?', ('password-test@example.test',)).fetchone()[0]
+        assert saved != password and check_password_hash(saved, password)
 
 
 @pytest.mark.parametrize("outcome,expected", [("verified", "published"), ("uncertain", "publication_uncertain"), ("not_activated", "failed")])

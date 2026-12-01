@@ -1,3 +1,4 @@
+import { rememberSession } from '../../services/instructorAuth.mjs';
 import React, { useEffect, useRef, useState } from "react";
 import Select from "react-select";
 
@@ -51,11 +52,8 @@ import {
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import { Reorder } from "framer-motion";
 import ReactTextareaAutosize from "react-textarea-autosize";
-import { API_BASE_URL } from "../../config";
-import {
-  apiHeaders,
-  handleAccessCodeUnauthorized,
-} from "../../utilities/apiHeaders";
+import { SHORT_API_BASE_URL } from "../../config";
+import {authenticatedFetch} from '../../services/instructorAuth.mjs';
 import "../../scss/prompteditor.scss";
 import {
   areSetsEqual,
@@ -214,6 +212,7 @@ const useDebounce = (value, delay) => {
 };
 
 export default function PromptEditor({
+  loggingContext = {},
   selectedSheetData,
   columnIndexMap,
   setSheetInfo,
@@ -293,13 +292,7 @@ export default function PromptEditor({
     setModelsLoading(true);
     setModelsError(null);
     try {
-      const response = await fetch(`${API_BASE_URL}/chatGPT/models`, {
-        headers: { ...apiHeaders() },
-      });
-      if (response.status === 401) {
-        handleAccessCodeUnauthorized();
-        throw new Error("Access code incorrect");
-      }
+      const response = await authenticatedFetch(`${SHORT_API_BASE_URL}/chatGPT/models`);
       const data = await response.json();
       const ids = (data?.models || [])
         .map((entry) => (typeof entry === "string" ? entry : entry?.id))
@@ -1086,6 +1079,7 @@ export default function PromptEditor({
                     questionsToGenerate: quota,
                 };
                 const requestBody = {
+                    loggingContext: {...loggingContext, scratchpadId},
                     messages: stepMessages,
                     model: model,
                     temperature: temperature,
@@ -1096,17 +1090,15 @@ export default function PromptEditor({
                 };
 
                 const requestOnce = async () => {
-                    const response = await fetch(`${API_BASE_URL}/chatGPT/json`, {
+                    const response = await authenticatedFetch(`${SHORT_API_BASE_URL}/chatGPT/json`, {
                         method: "POST",
-                        headers: {
-                            "Content-Type": "application/json",
-                            ...apiHeaders(),
-                        },
+                        credentials: 'include',
+                        headers: { "Content-Type": "application/json", 'X-Course-Materials-Request': '1' },
                         body: JSON.stringify(requestBody),
                     });
                     if (response.status === 401) {
-                        handleAccessCodeUnauthorized();
-                        throw new Error("Access code incorrect");
+                        rememberSession({authenticated:false});
+                        throw new Error("Sign in with your instructor account.");
                     }
                     const text = await response.text();
                     return JSON.parse(text);
@@ -1185,6 +1177,7 @@ export default function PromptEditor({
                     questionsToGenerate: quota,
                 };
                 const requestBody = {
+                    loggingContext: {...loggingContext, scratchpadId},
                     messages: stepMessages,
                     model: model,
                     temperature: temperature,
@@ -1195,17 +1188,15 @@ export default function PromptEditor({
                 };
 
                 const requestOnce = async () => {
-                    const response = await fetch(`${API_BASE_URL}/chatGPT/json`, {
+                    const response = await authenticatedFetch(`${SHORT_API_BASE_URL}/chatGPT/json`, {
                         method: "POST",
-                        headers: {
-                            "Content-Type": "application/json",
-                            ...apiHeaders(),
-                        },
+                        credentials: 'include',
+                        headers: { "Content-Type": "application/json", 'X-Course-Materials-Request': '1' },
                         body: JSON.stringify(requestBody),
                     });
                     if (response.status === 401) {
-                        handleAccessCodeUnauthorized();
-                        throw new Error("Access code incorrect");
+                        rememberSession({authenticated:false});
+                        throw new Error("Sign in with your instructor account.");
                     }
                     const text = await response.text();
                     return JSON.parse(text);
@@ -1279,6 +1270,7 @@ export default function PromptEditor({
                 calibrationInput,
                 buildCalibrationPayload(),
                 {
+                  loggingContext: {...loggingContext, scratchpadId},
                   onProgress: (event) => {
                     difficultyProgress?.onSimulateProgress?.(event);
                   },
@@ -1473,17 +1465,18 @@ const getChatResponse = async (resultKey, messages, type, isOpenEnded, difficult
       if (type === "oatutor_questions" && difficultyFilter) {
           requestBody.difficultyFilter = difficultyFilter;
       }
-      const response = await fetch(`${API_BASE_URL}/chatGPT/json`, {
+      const response = await authenticatedFetch(`${SHORT_API_BASE_URL}/chatGPT/json`, {
           method: "POST",
+          credentials: 'include',
           headers: {
               "Content-Type": "application/json",
-              ...apiHeaders(),
+              'X-Course-Materials-Request': '1',
           },
-          body: JSON.stringify(requestBody),
+          body: JSON.stringify({...requestBody, loggingContext: {...loggingContext, scratchpadId}}),
       });
       if (response.status === 401) {
-          handleAccessCodeUnauthorized();
-          throw new Error("Access code incorrect");
+          rememberSession({authenticated:false});
+          throw new Error("Sign in with your instructor account.");
       }
       let text = await response.text(); // Get response as text
       console.log("Raw Text:", text);
@@ -1673,6 +1666,7 @@ const getChatResponse = async (resultKey, messages, type, isOpenEnded, difficult
         userPromptHash: userPromptHash || null,
       });
       const result = await scoreExistingQuestions(questions, {
+        loggingContext: {...loggingContext, scratchpadId},
         nRespondents: parsedRespondentsOrDefault(),
         onProgress: (event) => {
           difficultyProgress?.onSimulateProgress?.(event);
@@ -2176,16 +2170,17 @@ const getChatResponse = async (resultKey, messages, type, isOpenEnded, difficult
                     size="sm"
                     variant="light"
                     onClick={async () => {
-                      // Text + hash computed at click time; the run id is the
-                      // most recent Generate's (if any) so the library prompt
-                      // links to those records.
-                      const userPromptText = buildScratchpadPromptText();
-                      const userPromptHash = await sha256Hex(userPromptText);
-                      commitMessageEntryToLibrary(activeMessageIndex, {
-                        userPromptText: userPromptText || null,
-                        userPromptHash: userPromptHash || null,
-                        generationRunId: lastGenerationRunIdRef.current || null,
-                      });
+                      try {
+                        const userPromptText = buildScratchpadPromptText();
+                        const userPromptHash = await sha256Hex(userPromptText);
+                        await commitMessageEntryToLibrary(activeMessageIndex, userMessages, {
+                          userPromptText: userPromptText || null,
+                          userPromptHash: userPromptHash || null,
+                          generationRunId: lastGenerationRunIdRef.current || null,
+                        });
+                      } catch (error) {
+                        notify(error.response?.data?.error || error.response?.data?.message || "Prompt was not saved. Check the shared storage connection.");
+                      }
                     }}
                     disabled={
                       progressBusy ||
