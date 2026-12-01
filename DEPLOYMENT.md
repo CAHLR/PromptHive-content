@@ -33,8 +33,33 @@ Node 22 dependency installation, all 75 frontend tests, production build,
 artifact upload and Pages deployment passed. The actual Pages URL rendered the
 instructor sign-in screen in the browser. The AWS session endpoint returned 200,
 anonymous shared-document access returned 401, and the Pages-origin preflight
-returned the expected authentication headers. Full signed-in browser acceptance
-checks await the instructor signing in; no fresh paid model/PDF calls were made.
+returned the expected authentication headers.
+
+After the instructor signed in, read-only browser acceptance exposed an HTTP/2
+Sheets response bug: successful HTTP 200 responses had blank `statusText` and
+were rejected by the frontend. [PR #4](https://github.com/CAHLR/PromptHive-content/pull/4)
+fixes this by checking numeric 2xx status while preserving Google error-body
+validation. All 79 frontend tests and the
+[fix deployment](https://github.com/CAHLR/PromptHive-content/actions/runs/46547928878)
+passed; deployed source is `d36631fc73ce3d8ed154dd560e78434df2c837b5`.
+
+Verified on the actual Pages URL after that deployment:
+- Sign-in remains valid across navigation and a full browser refresh.
+- The existing algebra spreadsheet lists its tabs and renders problems from
+  `sample (1.1)` and `4.1 Jenny Wang`.
+- The shared prompt-library panel opens; no new prompt was saved in this pass.
+- Editable documents list and open; the demo retains its three existing variations
+  after refresh, and the self-hosted rich-text editor loads.
+- Material reviews and pagination load, including an authenticated source image
+  with nonzero natural dimensions.
+- The upload form loads the authoritative course catalog, document/access types,
+  admin new-course option, and course-specific lessons. The empty form was
+  cancelled before selecting/uploading any PDF.
+
+No document edits, shared saves, Sheets writeback, uploads, model generation,
+scoring, ingestion or publication were performed in this read-only browser pass.
+Fresh write-path and paid workflow checks must not be reported as completed by
+these results; the earlier dated backend verification remains recorded below.
 
 The repository was already public; no visibility change or personal fork was
 needed. The environment now permits `main` and `gh-pages`, verified after launch.
