@@ -1,24 +1,9 @@
 import apiClient from "./abscribeAPI";
+import { assertGoogleSheetsResponse } from "./googleSheetsResponse";
 import {
   normalizeOatutorHeaderRow,
   resolveSheetColumnIndex,
 } from "../utilities/utils";
-
-function assertGoogleSheetsResponse(response, action) {
-  if (response.statusText !== "OK") {
-    throw new Error(`Failed to ${action}: ${response.statusText}`);
-  }
-  const data = response.data;
-  if (
-    data &&
-    typeof data === "object" &&
-    !Array.isArray(data) &&
-    data.error
-  ) {
-    throw new Error(String(data.error));
-  }
-  return data;
-}
 
 export const fetchGoogleSheetsData = async (
   spreadsheetId,
