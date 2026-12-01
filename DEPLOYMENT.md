@@ -32,14 +32,16 @@ CAHLR Pages site still uses the old `gh-pages` build, last built November 18,
    into `CAHLR/PromptHive-content`'s `main` branch. Write/Maintain access for
    `GilbertHarijanto` was confirmed November 30 and the branch was pushed.
    A personal fork is not needed.
-2. A repository administrator selects **Settings → Pages → Build and deployment
-   → Source → GitHub Actions**.
-3. In **Settings → Environments → github-pages**, allow deployments from `main`.
-   The inspected environment currently permits only `gh-pages`; leaving that
-   restriction would block the new workflow even after it is merged.
+2. Pages uses **GitHub Actions**, confirmed November 30. Its existing
+   `github-pages` environment permits the `gh-pages` deployment branch.
+   Preserve that rule: source code and review remain on `main`.
+3. Keep `.github/workflows/pages.yml` on `gh-pages` identical to the reviewed
+   workflow on `main`. The deployment branch retains the existing site files;
+   only this workflow needs bootstrapping/updating there.
 4. From **Actions → Deploy frontend to GitHub Pages → Run workflow**, select
-   `main`. The manual workflow installs Node 22 dependencies, runs frontend
-   tests, builds with the existing HTTPS API bases, and publishes `frontend/build`.
+   **gh-pages**. The workflow explicitly checks out `main`, installs Node 22
+   dependencies, runs tests, and publishes `frontend/build` via Pages artifacts.
+   Dispatching from `main` fails early with a clear branch-selection message.
 5. From `https://cahlr.github.io/PromptHive-content/`, sign in with an existing
    instructor account and verify authoring, Sheets, shared saves, and material
    review. Verify browser network requests go to the authenticated AWS origin.
