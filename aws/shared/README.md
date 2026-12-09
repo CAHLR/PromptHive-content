@@ -280,3 +280,25 @@ historical prompts and Course Materials; AWS health, model list and approved
 Sheets reads succeeded while the legacy proxy failed. Thirteen routing/proxy
 tests passed. This is an application routing test, not a machine-wide network
 firewall test. No new paid generation/ingestion/publication was performed.
+
+
+### Event timestamps and chronological reads
+
+Every new question-generation and difficulty event has `timestamp` and the
+backward-compatible `serverTimestamp`, both native Firestore server timestamps
+resolved at commit. `clientTimestamp` is the browser's action time and is not
+trusted for ordering. Existing events already contain `serverTimestamp`; no
+historical records are rewritten.
+
+Firestore has no insertion order. Its console's default document-ID list is not
+chronological. In Firebase Query builder, select `PromptHive/dev/questionGenerations`
+(or `difficultyEstimates`) and order by **serverTimestamp ascending** for oldest
+at the top and newest at the bottom. Use `serverTimestamp` rather than the new
+alias to include existing records.
+
+`aws/shared/read_logs.py` provides the same ordering for operator reads: it queries
+the latest 100 records by serverTimestamp descending, then reverses that bounded
+window. Set `--limit` from 1 to 1000. Run it inside the configured materials
+container after deploying the updated logger, or locally with the backend on
+PYTHONPATH and its existing server-side credentials. Output contains research
+records and should be kept private. It performs no writes or model calls.

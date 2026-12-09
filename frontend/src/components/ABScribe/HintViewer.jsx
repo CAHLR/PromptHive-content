@@ -1,4 +1,5 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
+import { canRestoreAuthoringWorkspace } from "../../services/authoringWorkspace.js";
 import { SHARED_API_BASE_URL } from "../../config";
 import {authHeaders} from '../../services/instructorAuth.mjs';
 import { ToastContainer, toast } from "react-toastify";
@@ -306,6 +307,8 @@ export default function HintViewer() {
   const [sheetInfo, setSheetInfo] = useState(() =>
     loadStateFromLocalStorage(LOCAL_STORAGE_KEYS.sheetInfo, defaultSheetInfo)
   );
+  const initialWorkspace = useRef({ sheetId, workspace: sheetInfo });
+  const initialSheetLoadAttempted = useRef(false);
   const [showDifficultyModal, setShowDifficultyModal] = useState(false);
   const [difficultyRange, setDifficultyRange] = useState([
     DEFAULT_MIN_LEVEL,
@@ -870,7 +873,7 @@ export default function HintViewer() {
       JSON.stringify(sheetInfo)
     );
     updateSheetInfoAtIndex(activeMessageIndex, sheetInfo);
-  }, [sheetInfo.selectedSheetTitleIndexes]);
+  }, [sheetInfo]);
 
   useEffect(() => {
     localStorage.setItem(
@@ -889,11 +892,19 @@ export default function HintViewer() {
 
   useEffect(() => {
     if (sheetId) {
+      const firstLoad = !initialSheetLoadAttempted.current;
+      let restoreLoadedWorkspace = false;
+      let current = true;
       Promise.all([
         fetchGoogleSheetsTitles(sheetId),
         fetchGoogleSheetsFileName(sheetId),
       ])
         .then(([sheetTitles, fileName]) => {
+          if (!current) return;
+          initialSheetLoadAttempted.current = true;
+          restoreLoadedWorkspace = firstLoad && canRestoreAuthoringWorkspace(
+            initialWorkspace.current, sheetId, sheetTitles
+          );
           // The backend returns { error } (HTTP 200) when the sheet can't be
           // read (e.g. expired Google auth or a non-OATutor sheet). Surface it
           // instead of silently leaving the panels empty.
@@ -921,18 +932,17 @@ export default function HintViewer() {
             error: null,
           }));
         })
-        .catch((error) =>
-          setSheetInfo((prevState) => ({
-            ...prevState,
-            error,
-          }))
-        )
+        .catch((error) => {
+          if (current) setSheetInfo((prevState) => ({ ...prevState, error }));
+        })
         .finally(() => {
+          if (!current) return;
           setSheetInfo((prevState) => ({ ...prevState, loading: false }));
-          setLoadSheetInfo(true);
+          // Refresh sheet metadata without replacing saved generated questions.
+          // Explicit lesson changes, sample-count changes, and reload still fetch live rows.
+          if (!restoreLoadedWorkspace) setLoadSheetInfo(true);
         });
-    } else {
-      // setSheetInfo(defaultSheetInfo);
+      return () => { current = false; };
     }
   }, [sheetId, problemCount]);
 

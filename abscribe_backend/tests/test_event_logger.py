@@ -319,6 +319,7 @@ class QuestionGenerationWriteTests(unittest.TestCase):
         self.assertEqual(doc["scratchpadId"], "sp_abcdef0123456789")
         self.assertEqual(doc["clientTimestamp"], 1_700_000_000_000)
         self.assertEqual(doc["serverTimestamp"], "SERVER_TIMESTAMP")
+        self.assertEqual(doc["timestamp"], "SERVER_TIMESTAMP")
         self.assertAlmostEqual(doc["durationMs"], 42.0)
         self.assertIsNone(doc["error"])
         self.assertEqual(len(doc["promptHash"]), 64)
@@ -1142,6 +1143,40 @@ class AppVersionResolutionTests(unittest.TestCase):
             ), patch.object(event_logger, "__file__", str(fake_module)):
                 self.assertIsNone(event_logger._resolve_app_version())
 
+
+
+class ChronologicalEventReadTests(unittest.TestCase):
+    def tearDown(self):
+        _reset_module()
+
+    def test_latest_window_is_returned_oldest_first_and_includes_legacy_events(self):
+        from unittest.mock import MagicMock
+        from types import SimpleNamespace
+        for collection in ('questionGenerations', 'difficultyEstimates'):
+            fake = MagicMock()
+            _enable_with_fake(fake, env='dev', app_version='test')
+            query = fake.collection.return_value.document.return_value.collection.return_value
+            newest = SimpleNamespace(id='a-random-id', to_dict=lambda: {'serverTimestamp': 30, 'timestamp': 30})
+            legacy = SimpleNamespace(id='z-random-id', to_dict=lambda: {'serverTimestamp': 20})
+            query.order_by.return_value.limit.return_value.stream.return_value = [newest, legacy]
+            rows = event_logger.read_recent_events(collection, limit=2)
+            query.order_by.assert_called_once_with('serverTimestamp', direction='DESCENDING')
+            query.order_by.return_value.limit.assert_called_once_with(2)
+            self.assertEqual([row['id'] for row in rows], ['z-random-id', 'a-random-id'])
+            self.assertEqual([row['serverTimestamp'] for row in rows], [20, 30])
+
+    def test_invalid_log_collection_and_unbounded_reads_are_rejected(self):
+        for collection, limit in [('privateOtherData', 10), ('questionGenerations', 0), ('difficultyEstimates', 1001), ('questionGenerations', True)]:
+            with self.assertRaises(ValueError):
+                event_logger.read_recent_events(collection, limit)
+
+    def test_all_event_metadata_uses_server_timestamp_even_if_client_clock_is_wrong(self):
+        _enable_with_fake(FakeFirestoreClient(), env='dev', app_version='test')
+        for kind in ('question_generation', 'difficulty_estimation'):
+            value = event_logger._stamp_metadata(kind, {'clientTimestamp': -1, 'timestamp':'spoofed'}, 1, None, 'hash')
+            self.assertEqual(value['timestamp'], 'SERVER_TIMESTAMP')
+            self.assertEqual(value['serverTimestamp'], 'SERVER_TIMESTAMP')
+            self.assertEqual(value['clientTimestamp'], -1)
 
 if __name__ == "__main__":  # pragma: no cover
     unittest.main()
