@@ -566,6 +566,9 @@ def _stamp_metadata(
         # doc id). Lets a prompt node and its records be joined directly.
         "scratchpadId": context.get("scratchpadId"),
         "clientTimestamp": context.get("clientTimestamp"),
+        # Both fields resolve to the Firestore commit time, never the browser clock.
+        # Retain serverTimestamp so historical records and existing queries still work.
+        "timestamp": _server_timestamp_sentinel,
         "serverTimestamp": _server_timestamp_sentinel,
         "durationMs": duration_ms,
         "error": error,
@@ -838,6 +841,27 @@ def log_difficulty_estimation(
     if isinstance(answer_key_check, dict):
         data["answerKeyCheck"] = dict(answer_key_check)
     return log_event(DIFFICULTY_ESTIMATES_COLLECTION, data)
+
+
+def read_recent_events(collection: str, limit: int = 100) -> list[dict]:
+    """Read the latest bounded event window, oldest first / newest last.
+
+    Query the existing serverTimestamp field so pre-timestamp-alias records are
+    included too. Firestore auto-generated document IDs are not chronological.
+    Unlike best-effort event writes, operator reads report failures to the caller.
+    """
+    if collection not in (QUESTION_GENERATIONS_COLLECTION, DIFFICULTY_ESTIMATES_COLLECTION):
+        raise ValueError("Choose questionGenerations or difficultyEstimates")
+    if type(limit) is not int or not 1 <= limit <= 1000:
+        raise ValueError("limit must be an integer between 1 and 1000")
+    init()
+    client = get_client()
+    if client is None:
+        raise RuntimeError("Firestore logging credentials are not configured")
+    query = (client.collection(ROOT_COLLECTION).document(get_env()).collection(collection)
+             .order_by("serverTimestamp", direction="DESCENDING").limit(limit))
+    snapshots = list(query.stream(timeout=WRITE_TIMEOUT_SECONDS))
+    return [{**snapshot.to_dict(), "id": snapshot.id} for snapshot in reversed(snapshots)]
 
 
 # ---------------------------------------------------------------------------
