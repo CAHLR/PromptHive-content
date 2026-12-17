@@ -71,3 +71,7 @@ credentials.json
 .env.*
 !.env.example
 
+
+# PromptHive log exports (may contain research data)
+exports/
+prompthive-*-*/
