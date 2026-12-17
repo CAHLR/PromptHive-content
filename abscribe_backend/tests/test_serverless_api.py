@@ -150,3 +150,14 @@ def test_nonempty_google_sheet_still_uses_existing_formatter(monkeypatch):
     monkeypatch.setattr(sheets, 'annotate_sheet_data', formatter)
     assert sheets.get_sheet_data('TEST', 'Sheet1!A1:P10') == rows
     formatter.assert_called_once_with(sheet=rows)
+
+
+def test_hint_generation_is_logged(api, monkeypatch):
+    from abscribe_backend.services import cloud_events
+    log = Mock(return_value='saved'); monkeypatch.setattr(cloud_events, 'record', log)
+    api.chat.get_structured_output.return_value = {'hints': [], 'model': 'test-model'}
+    response = api.client.post('/chatGPT/json', json={'messages': [{'role':'user','content':'test'}],
+        'type':'oatutor_hints'}, headers={'X-PromptHive-Actor':'author@example.edu'})
+    assert response.status_code == 200
+    assert response.headers['X-PromptHive-Event-Log'] == 'saved'
+    assert log.call_args.args[0] == 'hint_generation'

@@ -10,7 +10,7 @@ import os
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('collection', choices=('questionGenerations', 'difficultyEstimates'))
+    parser.add_argument('collection', choices=('questionGenerations', 'difficultyEstimates', 'hintGenerations'))
     parser.add_argument('--limit', type=int, default=100)
     args = parser.parse_args()
     # The single-host container fetches its existing secrets into process memory.

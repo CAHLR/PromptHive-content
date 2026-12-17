@@ -61,3 +61,29 @@ def test_merged_authoring_link_fields_reach_cloud_logger(monkeypatch):
     assert value['userPromptHash'] == 'hash-main'
     assert value['scratchpadId'] == 'pad-cloud'
     assert value['userId'] == 'author@example.edu'
+
+
+def test_hint_generation_is_logged_to_its_own_collection(monkeypatch):
+    monkeypatch.setenv('PROMPTHIVE_EVENT_LOGGING', 'firestore')
+    monkeypatch.setattr(event_logger, 'init', Mock())
+    future = Future(); future.set_result(True)
+    write = Mock(return_value=future); monkeypatch.setattr(event_logger, 'log_hint_generation', write)
+    hints = [{'Problem Name': 'p1', 'HintID': 'h1', 'Title': 'Start here'}]
+    status = cloud_events.record('hint_generation', started=0, payload={'model': 'gpt-4o'},
+        result={'model': 'gpt-4o', 'hints': hints}, actor='author@example.edu')
+    assert status == 'saved'
+    assert write.call_args.kwargs['hints'] == hints
+    assert write.call_args.kwargs['context']['userId'] == 'author@example.edu'
+
+
+def test_hint_log_document_keeps_each_hint(monkeypatch):
+    written = {}
+    monkeypatch.setattr(event_logger, 'log_event', lambda c, d: written.update(collection=c, data=d))
+    event_logger.log_hint_generation(messages=[{'role': 'user', 'content': 'write hints'}],
+        requested_model='gpt-4o', used_model='gpt-4o', model_fallback=False, temperature=0,
+        hints=[{'Problem Name': 'p1', 'HintID': 'h1', 'Row Type': 'hint', 'Title': 'T', 'Body Text': 'B'}],
+        context={}, duration_ms=5)
+    assert written['collection'] == 'hintGenerations'
+    assert written['data']['eventType'] == 'hint_generation'
+    assert written['data']['hintCount'] == 1
+    assert written['data']['hints'][0]['hintId'] == 'h1'
