@@ -37,6 +37,11 @@ def record(kind, *, started, payload, result=None, error=None, actor=None):
                 used_model=result.get('model'), model_fallback=bool(result.get('modelFallback')),
                 model_fallback_reason='Provider fallback' if result.get('modelFallback') else None, temperature=payload.get('temperature', 0),
                 difficulty_filter=payload.get('difficultyFilter'), questions=result.get('questions'), **common)
+        elif kind == 'hint_generation':
+            future = event_logger.log_hint_generation(
+                messages=payload.get('messages'), requested_model=payload.get('model', 'gpt-4o'),
+                used_model=result.get('model'), model_fallback=bool(result.get('modelFallback')),
+                temperature=payload.get('temperature', 0), hints=result.get('hints'), **common)
         else:
             meta = result.get('difficultyFilter', result)
             future = event_logger.log_difficulty_estimation(

@@ -56,6 +56,7 @@ _server_timestamp_sentinel: Any = None
 ROOT_COLLECTION = "PromptHive"
 QUESTION_GENERATIONS_COLLECTION = "questionGenerations"
 DIFFICULTY_ESTIMATES_COLLECTION = "difficultyEstimates"
+HINT_GENERATIONS_COLLECTION = "hintGenerations"
 
 WRITE_TIMEOUT_SECONDS = 10.0
 PROMPT_TEXT_LIMIT = 20_000  # characters
@@ -673,6 +674,68 @@ def log_question_generation(
     return log_event(QUESTION_GENERATIONS_COLLECTION, data)
 
 
+def log_hint_generation(
+    *,
+    messages: Optional[Iterable[Any]],
+    requested_model: Optional[str],
+    used_model: Optional[str],
+    model_fallback: bool,
+    temperature: Optional[float],
+    hints: Optional[list],
+    context: Optional[dict],
+    duration_ms: float,
+    error: Optional[str] = None,
+) -> Optional[Future]:
+    """Log one call to /chatGPT/json for ``oatutor_hints`` (Generate Hints)."""
+    context = context or {}
+    hint_log: list[dict] = []
+    for h in hints or []:
+        if not isinstance(h, dict):
+            continue
+        hint_log.append(
+            {
+                "problemName": h.get("Problem Name"),
+                "hintId": h.get("HintID"),
+                "rowType": h.get("Row Type"),
+                "dependency": h.get("Dependency"),
+                "title": _truncate(h.get("Title"), ITEM_TEXT_LIMIT),
+                "bodyText": _truncate(h.get("Body Text"), ITEM_TEXT_LIMIT),
+                "answer": _truncate(h.get("Answer"), ITEM_TEXT_LIMIT),
+                "answerType": h.get("answerType"),
+                "mcChoices": _truncate(h.get("mcChoices"), ITEM_TEXT_LIMIT),
+            }
+        )
+
+    data = _stamp_metadata(
+        "hint_generation",
+        context,
+        duration_ms,
+        error,
+        prompt_hash=_prompt_hash(messages),
+    )
+    user_prompt_text_raw = context.get("userPromptText")
+    if not isinstance(user_prompt_text_raw, str) or not user_prompt_text_raw:
+        user_prompt_text_raw = _extract_user_text_from_messages(messages)
+    user_prompt_hash = context.get("userPromptHash")
+    if not isinstance(user_prompt_hash, str) or not user_prompt_hash:
+        user_prompt_hash = _sha256_text(user_prompt_text_raw)
+
+    data.update(
+        {
+            "promptText": _prompt_text(messages),
+            "userPromptText": (user_prompt_text_raw or None) and user_prompt_text_raw[:PROMPT_TEXT_LIMIT],
+            "userPromptHash": user_prompt_hash,
+            "modelRequested": requested_model,
+            "modelUsed": used_model,
+            "modelFallback": bool(model_fallback),
+            "temperature": temperature,
+            "hints": hint_log,
+            "hintCount": len(hint_log),
+        }
+    )
+    return log_event(HINT_GENERATIONS_COLLECTION, data)
+
+
 ANSWER_KEY_CHECK_ITEM_FIELDS = (
     "answerKeyCheck",
     "answerKeyOriginal",
@@ -850,8 +913,9 @@ def read_recent_events(collection: str, limit: int = 100) -> list[dict]:
     included too. Firestore auto-generated document IDs are not chronological.
     Unlike best-effort event writes, operator reads report failures to the caller.
     """
-    if collection not in (QUESTION_GENERATIONS_COLLECTION, DIFFICULTY_ESTIMATES_COLLECTION):
-        raise ValueError("Choose questionGenerations or difficultyEstimates")
+    if collection not in (QUESTION_GENERATIONS_COLLECTION, DIFFICULTY_ESTIMATES_COLLECTION,
+                          HINT_GENERATIONS_COLLECTION):
+        raise ValueError("Choose questionGenerations, difficultyEstimates or hintGenerations")
     if type(limit) is not int or not 1 <= limit <= 1000:
         raise ValueError("limit must be an integer between 1 and 1000")
     init()

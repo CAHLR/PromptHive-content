@@ -112,18 +112,21 @@ def create_app(services=None):
         chat, _ = deps()
         started = time.monotonic()
         from .services.cloud_events import record
+        # Generate Questions and Generate Hints are both research events.
+        event_kind = {'oatutor_questions': 'generation', 'oatutor_hints': 'hint_generation'}.get(kind)
+        actor = request.headers.get('X-PromptHive-Actor')
         try:
             result = chat.get_structured_output(messages=data["messages"], response_type=kind,
                 model=data.get("model", "gpt-4o"), temperature=data.get("temperature", 0),
                 isopen=data.get("isOpenEnded", False), difficulty_filter=data.get("difficultyFilter"))
         except Exception as exc:
-            if kind == 'oatutor_questions':
-                record('generation', started=started, payload=data, error=type(exc).__name__, actor=request.headers.get('X-PromptHive-Actor'))
+            if event_kind:
+                record(event_kind, started=started, payload=data, error=type(exc).__name__, actor=actor)
             raise
         response = jsonify(result)
-        if kind == 'oatutor_questions':
-            response.headers['X-PromptHive-Event-Log'] = record('generation', started=started,
-                payload=data, result=result, actor=request.headers.get('X-PromptHive-Actor'))
+        if event_kind:
+            response.headers['X-PromptHive-Event-Log'] = record(event_kind, started=started,
+                payload=data, result=result, actor=actor)
         return response
 
     @app.post("/chatGPT/chat")
