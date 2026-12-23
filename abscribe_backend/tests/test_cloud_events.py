@@ -61,3 +61,15 @@ def test_merged_authoring_link_fields_reach_cloud_logger(monkeypatch):
     assert value['userPromptHash'] == 'hash-main'
     assert value['scratchpadId'] == 'pad-cloud'
     assert value['userId'] == 'author@example.edu'
+
+
+def test_authenticated_attribution_survives_background_job_context():
+    session_id = 'a' * 32
+    ctx = cloud_events.context({
+        'userId': 'bad', 'userName': 'bad', 'authorEmail': 'bad', 'authorSessionId': 'bad',
+    }, 'real@example.org', session_id)
+    # The worker receives the API-sanitized context, not the gateway headers.
+    persisted = event_logger._stamp_metadata('difficulty_estimation', cloud_events.context(ctx), 1, None, '')
+    assert persisted['userId'] == persisted['userName'] == persisted['authorEmail'] == 'real@example.org'
+    assert persisted['authorSessionId'] == session_id
+    assert 'authorSessionId' not in cloud_events.context(ctx, 'instructor@example.org')

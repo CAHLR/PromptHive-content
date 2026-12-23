@@ -557,6 +557,7 @@ def _stamp_metadata(
         "appVersion": _app_version,
         "userId": context.get("userId"),
         "userName": context.get("userName"),
+        **{key: context[key] for key in ("authorEmail", "authorSessionId") if context.get(key)},
         "spreadsheetId": context.get("spreadsheetId"),
         "lessonName": context.get("lessonName"),
         "promptId": context.get("promptId"),

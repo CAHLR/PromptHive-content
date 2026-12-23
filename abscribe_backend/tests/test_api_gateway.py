@@ -144,3 +144,50 @@ def test_signout_revokes_access_and_upstream_errors_are_private(gateway):
     'https://test.lambda-url.us-west-1.on.aws/?token=secret'])
 def test_gateway_target_is_fixed_and_validated(value):
     with pytest.raises(ValueError): target(value)
+
+
+def shared_sign_in(client, email, password='synthetic-shared-password'):
+    return client.post('/api/course-materials/session', json={
+        'email': email, 'password': password, 'issueToken': True, 'allowAuthor': True,
+    }, headers=ORIGIN)
+
+
+def test_shared_session_has_trusted_attribution_and_no_instructor_access(gateway, monkeypatch):
+    monkeypatch.setenv('PROMPTHIVE_AUTHOR_PASSWORD', 'synthetic-shared-password')
+    # The same claimed email belongs to an instructor administrator.
+    with gateway.store.connect() as db:
+        db.execute('INSERT INTO instructor_admins VALUES (?)', ('author@example.edu',))
+    client = gateway.client.application.test_client(use_cookies=False)
+    session = shared_sign_in(client, ' Author@Example.EDU ').json
+    assert session['email'] == 'author@example.edu'
+    assert session['scope'] == 'author'
+    assert session['sessionId'] != session['accessToken']
+    headers = {**ORIGIN, 'Authorization': 'Bearer ' + session['accessToken']}
+    assert client.get('/api/course-materials/session', headers=headers).json['sessionId'] == session['sessionId']
+    assert client.get('/api/course-materials/catalog', headers=headers).status_code == 403
+    response = client.post('/aws-api/chatGPT/json', headers={
+        **headers, 'X-PromptHive-Actor': 'forged', 'X-PromptHive-Session-Id': 'forged',
+    }, json={}, buffered=True)
+    assert response.status_code == 200
+    upstream_headers = gateway.sender.call_args.args[-1]
+    assert upstream_headers['X-PromptHive-Actor'] == 'author@example.edu'
+    assert upstream_headers['X-PromptHive-Session-Id'] == session['sessionId']
+    assert client.delete('/api/course-materials/session', headers=headers).status_code == 200
+    assert client.get('/aws-api/health', headers=headers).status_code == 401
+
+
+def test_shared_sign_in_accepts_external_email_and_revokes_on_rotation(gateway, monkeypatch):
+    monkeypatch.setenv('PROMPTHIVE_AUTHOR_PASSWORD', 'synthetic-shared-password')
+    client = gateway.client
+    assert shared_sign_in(client, 'bad..format@example.com').status_code == 401
+    session = shared_sign_in(client, 'new.author+work@example.org').json
+    assert session['email'] == 'new.author+work@example.org'
+    headers = {**ORIGIN, 'Authorization': 'Bearer ' + session['accessToken']}
+    assert client.get('/aws-api/health', headers=headers, buffered=True).status_code == 200
+    monkeypatch.setenv('PROMPTHIVE_AUTHOR_EMAILS', 'another@example.org')
+    assert client.get('/aws-api/health', headers=headers).status_code == 401
+    monkeypatch.setenv('PROMPTHIVE_AUTHOR_EMAILS', ' New.Author+work@Example.ORG ')
+    assert client.get('/aws-api/health', headers=headers, buffered=True).status_code == 200
+    monkeypatch.setenv('PROMPTHIVE_AUTHOR_PASSWORD', 'rotated-shared-password')
+    assert client.get('/aws-api/health', headers=headers).status_code == 401
+    assert login(gateway)

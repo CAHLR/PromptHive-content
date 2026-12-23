@@ -7,6 +7,7 @@ from flask import Blueprint, Response, current_app, g, jsonify, request, stream_
 
 from .course_materials_api import authorize
 from .services.course_materials import MaterialError
+from .services.course_materials_auth import audit_author_request
 
 READS = {'/health', '/chatGPT/models', '/api/google-sheets/data',
          '/api/google-sheets/titles', '/api/google-sheets/file-name'}
@@ -39,7 +40,11 @@ def signed_request(url, region, method, body, headers):
 
 def blueprint(sender=None):
     bp = Blueprint('authenticated_api_gateway', __name__, url_prefix='/aws-api')
-    bp.before_request(authorize)
+    bp.after_request(audit_author_request)
+
+    @bp.before_request
+    def authorize_authoring():
+        authorize(allow_author=True)
 
     @bp.errorhandler(MaterialError)
     def expected(error): return jsonify(error=str(error)), error.status
@@ -68,6 +73,8 @@ def blueprint(sender=None):
                 url += '?' + urlencode(pairs, quote_via=quote)
             headers = {'Accept': request.headers.get('Accept', 'application/json'),
                        'X-PromptHive-Actor': g.material_user}
+            if getattr(g, 'author_session_id', None):
+                headers['X-PromptHive-Session-Id'] = g.author_session_id
             body = request.get_data() if request.method == 'POST' else None
             if body is not None and len(body) > 5 * 1024 * 1024:
                 return jsonify(error='Request exceeds 5 MB.'), 413

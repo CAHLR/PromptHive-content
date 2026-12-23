@@ -159,7 +159,9 @@ def blueprint(provider=configured_jobs):
                 payload = request.get_json(silent=True)
                 if isinstance(payload, dict) and request.headers.get('X-PromptHive-Actor'):
                     from .cloud_events import context
-                    payload['loggingContext'] = context(payload.get('loggingContext'), request.headers['X-PromptHive-Actor'])
+                    payload['loggingContext'] = context(
+                        payload.get('loggingContext'), request.headers['X-PromptHive-Actor'],
+                        request.headers.get('X-PromptHive-Session-Id'))
                 value = jobs.submit(job_id, payload)
             else:
                 value = jobs.status(job_id)

@@ -51,7 +51,7 @@ def too_large(_error):
 
 
 @course_materials.before_request
-def authorize():
+def authorize(*, allow_author=False):
     if request.method == "OPTIONS":
         return None
     if request.content_length and request.content_length > 26 * 1024 * 1024:
@@ -82,6 +82,10 @@ def authorize():
         session_secret = os.environ.get("COURSE_MATERIALS_SECRET_KEY", "")
         provisioned = session_account(get_store()) if len(session_secret) >= 32 and current_app.secret_key == session_secret else None
         if provisioned and provisioned["active"]:
+            author_session_id = provisioned.get('authorSessionId')
+            if author_session_id and not allow_author:
+                raise MaterialError('Sign in with an instructor account to use this feature.', 403)
+            g.author_session_id = author_session_id
             g.material_user = provisioned["id"]
             g.material_courses = None if provisioned["admin"] else provisioned["courses"]
             if request.method not in ("GET", "HEAD"):
@@ -109,7 +113,7 @@ def authorize():
 
 @course_materials.route("/session", methods=["GET", "POST", "DELETE"])
 def instructor_session():
-    from .services.course_materials_auth import authenticate, session_account
+    from .services.course_materials_auth import SESSION_SECONDS, audit_author_request, authenticate, session_account
     if len(str(os.environ.get("COURSE_MATERIALS_SECRET_KEY", ""))) < 32:
         raise MaterialError("Instructor sign-in requires COURSE_MATERIALS_SECRET_KEY (32+ random characters).", 503)
     # The main Flask app must use the same explicit secret for this session.
@@ -117,22 +121,32 @@ def instructor_session():
         raise MaterialError("The server session secret is not initialized correctly.", 503)
     if request.method == "DELETE":
         from .services.course_materials_auth import revoke_token
+        actor = session_account(get_store())
         revoke_token(get_store())
         session.clear()
-        return jsonify(authenticated=False)
+        if actor and actor.get('authorSessionId'):
+            g.material_user = actor['id']
+            g.author_session_id = actor['authorSessionId']
+        return audit_author_request(jsonify(authenticated=False))
     if request.method == "POST":
         data = request.get_json(silent=True) or {}
         if not isinstance(data, dict) or not isinstance(data.get("email"), str) or not isinstance(data.get("password"), str) or len(data["email"]) > 255 or len(data["password"]) > 1024:
             raise MaterialError("Enter your instructor email and password.")
-        actor = authenticate(get_store(), data["email"], data["password"], request.remote_addr)
+        actor = authenticate(get_store(), data["email"], data["password"], request.remote_addr,
+                             allow_shared=data.get('issueToken') is True and data.get('allowAuthor') is True)
     else:
         actor = session_account(get_store())
     response = {"authenticated": bool(actor and actor["active"]), "email": actor["id"] if actor else None}
+    if actor and actor.get('authorSessionId'):
+        response['scope'] = 'author'
+        response['sessionId'] = actor['authorSessionId']
+        g.author_session_id = actor['authorSessionId']
+        g.material_user = actor['id']
     if request.method == 'POST' and data.get('issueToken') is True:
         from .services.course_materials_auth import issue_token
-        response['accessToken'] = issue_token(get_store(), actor['id'])
-        response['expiresIn'] = 28800
-    return jsonify(response)
+        response['accessToken'] = issue_token(get_store(), actor['id'], author_session_id=actor.get('authorSessionId'))
+        response['expiresIn'] = SESSION_SECONDS
+    return audit_author_request(jsonify(response))
 
 
 def available():

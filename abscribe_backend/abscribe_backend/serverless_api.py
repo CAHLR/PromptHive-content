@@ -118,12 +118,14 @@ def create_app(services=None):
                 isopen=data.get("isOpenEnded", False), difficulty_filter=data.get("difficultyFilter"))
         except Exception as exc:
             if kind == 'oatutor_questions':
-                record('generation', started=started, payload=data, error=type(exc).__name__, actor=request.headers.get('X-PromptHive-Actor'))
+                record('generation', started=started, payload=data, error=type(exc).__name__, actor=request.headers.get('X-PromptHive-Actor'),
+                       session_id=request.headers.get('X-PromptHive-Session-Id'))
             raise
         response = jsonify(result)
         if kind == 'oatutor_questions':
             response.headers['X-PromptHive-Event-Log'] = record('generation', started=started,
-                payload=data, result=result, actor=request.headers.get('X-PromptHive-Actor'))
+                payload=data, result=result, actor=request.headers.get('X-PromptHive-Actor'),
+                session_id=request.headers.get('X-PromptHive-Session-Id'))
         return response
 
     @app.post("/chatGPT/chat")

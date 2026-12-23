@@ -34,6 +34,8 @@ def client(tmp_path, monkeypatch):
 
     app=Flask(__name__); app.secret_key='a'*40
     app.config.update(TESTING=True, COURSE_MATERIALS_DATA_DIR=str(tmp_path))
+    from abscribe_backend.course_materials_api import course_materials
+    app.register_blueprint(course_materials)
     app.register_blueprint(shared)
     yield app.test_client()
     if real:
@@ -118,7 +120,7 @@ def test_owned_document_and_admin_operations_require_permission(client,monkeypat
     from abscribe_backend.models.authentication_models.user import User
     user=User(email='other@example.test',fs_uniquifier='owner').save()
     d=Document(content='private',owner=user).save()
-    def scoped(): g.material_user='scoped@example.test'; g.material_courses=['one']; g.material_local=False
+    def scoped(*, allow_author=False): g.material_user='scoped@example.test'; g.material_courses=['one']; g.material_local=False
     monkeypatch.setattr('abscribe_backend.shared_api.authorize',scoped)
     assert client.get('/api/shared/documents/'+str(d.id)).status_code==403
     assert client.get('/api/shared/documents').json==[]
@@ -170,3 +172,23 @@ def test_firestore_failure_does_not_report_a_successful_save(client, monkeypatch
     response = post(client, '/api/prompt-library/commit-prompt', prompt)
     assert response.status_code == 503
     assert 'private provider' not in response.get_data(as_text=True)
+
+
+def test_shared_author_permissions(client, monkeypatch):
+    monkeypatch.setenv('COURSE_MATERIALS_LOCAL_DEV', '0')
+    monkeypatch.setenv('COURSE_MATERIALS_SECRET_KEY', 'a' * 40)
+    monkeypatch.setenv('PROMPTHIVE_AUTHOR_PASSWORD', 'synthetic-shared-password')
+    response = client.post('/api/course-materials/session', headers=H, json={
+        'email': 'external@example.org', 'password': 'synthetic-shared-password',
+        'issueToken': True, 'allowAuthor': True,
+    })
+    assert response.status_code == 200
+    headers = {**H, 'Authorization': 'Bearer ' + response.json['accessToken']}
+    library = '/api/shared/api/prompt-library'
+    assert client.get(library + '/active?spreadsheetId=synthetic', headers=headers).status_code == 200
+    assert client.get('/api/shared/identity', headers=headers).json == {
+        'userId': 'external@example.org', 'admin': False,
+    }
+    assert client.get('/api/shared/documents', headers=headers).status_code == 403
+    assert client.post(library + '/archive-all-admin-vfr567uhfr', headers=headers, json={}).status_code == 403
+    assert client.put(library + '/archive-prompt', headers=headers, json={}).status_code == 403

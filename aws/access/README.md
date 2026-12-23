@@ -57,6 +57,37 @@ New signed cookies also bind to the credential version. Pre-upgrade cookies
 expire normally. The existing loopback-only development mode remains available;
 it must stay disabled on the AWS host.
 
+## Shared-password Authoring
+
+The alternative sign-in is opt-in. Add `PROMPTHIVE_AUTHOR_PASSWORD` as a string
+in the existing Course Materials session secret and reload the EC2 application
+after deploying the new image. Use a fresh random value and share it privately.
+Omit the key to keep account-only login. Optionally add
+`PROMPTHIVE_AUTHOR_EMAILS` as a comma-separated list in that secret to limit
+accepted email labels and catch typos. Any email domain is accepted otherwise.
+
+Email addresses are trimmed and lowercased. The address is self-reported and
+does not prove mailbox ownership. Shared-password sessions grant Authoring,
+including the prompt library, and do not inherit roles associated with the
+entered email. Course Materials, Editable Documents and administrative tools
+continue to require separate instructor credentials. Shared sessions use the
+existing login rate limiter and eight-hour hashed-token storage. Removing or
+rotating the shared password invalidates its sessions after configuration reload.
+
+The EC2 service writes request activity to CloudWatch with the email label,
+a separate session ID, the route and HTTP status. Request bodies, URLs with
+query parameters, passwords and access tokens are omitted. Generation and
+difficulty Firestore events also record `authorEmail` and `authorSessionId` with
+the existing server timestamps. Treat these labels as self-reported and restrict
+access to the logs.
+
+Release the EC2 gateway, Lambda API and Batch worker images plus the Pages
+frontend before enabling the shared password. Update the API CloudFormation
+stack with the new worker definition ARN so Lambda's configuration and IAM
+policy agree. Use a synthetic authoring run to verify the same email and session
+ID appear on generation and difficulty records, and verify the shared session
+receives a 403 on Course Materials.
+
 ## Logs and durable storage
 
 `PROMPTHIVE_EVENT_LOGGING=firestore` enables the existing lab logger in Lambda and

@@ -7,18 +7,61 @@ Mongo/Security integration is disabled.
 import argparse
 import getpass
 import hashlib
+import hmac
+import logging
 import json
 import os
 import time
 import secrets
 import re
+import uuid
 from pathlib import Path
 
-from flask import current_app, session, request
+from flask import current_app, session, request, g
+from flask.logging import default_handler
 from werkzeug.security import check_password_hash, generate_password_hash
 
 from .course_materials import MaterialError, MaterialStore, source_snapshot
 from .course_materials_config import load_config
+
+
+SESSION_SECONDS = 28800
+EMAIL = re.compile(
+    r"[a-z0-9!#$%&'*+/=?^_`{|}~-]+(?:\.[a-z0-9!#$%&'*+/=?^_`{|}~-]+)*@"
+    r"(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}",
+    re.ASCII,
+)
+audit_logger = logging.getLogger('prompthive.authoring.audit')
+audit_logger.setLevel(logging.INFO)
+audit_logger.addHandler(default_handler)
+audit_logger.propagate = False
+
+
+def author_password_version():
+    password = os.environ.get('PROMPTHIVE_AUTHOR_PASSWORD', '')
+    if password:
+        return hmac.digest(current_app.secret_key.encode(), password.encode(), 'sha256').hex()
+    return None
+
+
+def author_email_allowed(email):
+    local_part = email.partition('@')[0]
+    if len(email) > 254 or len(local_part) > 64 or not EMAIL.fullmatch(email):
+        return False
+    configured = os.environ.get('PROMPTHIVE_AUTHOR_EMAILS', '').strip()
+    return not configured or email in {part.strip().lower() for part in configured.split(',')}
+
+
+def audit_author_request(response):
+    if getattr(g, 'author_session_id', None):
+        audit_logger.info('%s', json.dumps({
+            'event': 'author_request',
+            'email': g.material_user,
+            'sessionId': g.author_session_id,
+            'action': request.method + ' ' + request.url_rule.rule,
+            'status': response.status_code,
+        }))
+    return response
 
 
 def ensure_accounts(store):
@@ -27,6 +70,12 @@ def ensure_accounts(store):
         db.execute("CREATE TABLE IF NOT EXISTS instructor_admins (id TEXT PRIMARY KEY)")
         db.execute("CREATE TABLE IF NOT EXISTS login_limits (ip TEXT PRIMARY KEY, failures INTEGER NOT NULL, blocked_until REAL NOT NULL)")
         db.execute("CREATE TABLE IF NOT EXISTS instructor_tokens (token_hash TEXT PRIMARY KEY, instructor_id TEXT NOT NULL, expires_at REAL NOT NULL)")
+
+
+        db.execute("""CREATE TABLE IF NOT EXISTS author_tokens (
+            token_hash TEXT PRIMARY KEY, email TEXT NOT NULL, session_id TEXT NOT NULL,
+            credential_version TEXT NOT NULL, expires_at REAL NOT NULL
+        )""")
 
 
 def account(store, user_id):
@@ -42,10 +91,19 @@ def session_account(store):
         token = bearer_token()
         if not token: return None
         ensure_accounts(store)
+        token_hash = hashlib.sha256(token.encode()).hexdigest()
         with store.connect() as db:
             row = db.execute('SELECT instructor_id FROM instructor_tokens WHERE token_hash=? AND expires_at>?',
-                             (hashlib.sha256(token.encode()).hexdigest(), time.time())).fetchone()
-        return account(store, row['instructor_id']) if row else None
+                             (token_hash, time.time())).fetchone()
+            author = db.execute('SELECT * FROM author_tokens WHERE token_hash=? AND expires_at>?',
+                                (token_hash, time.time())).fetchone() if row is None else None
+        if row:
+            return account(store, row['instructor_id'])
+        version = author_password_version() if author else None
+        if version and hmac.compare_digest(version, author['credential_version']) and author_email_allowed(author['email']):
+            return {'id': author['email'], 'authorSessionId': author['session_id'], 'active': True,
+                    'admin': False, 'courses': []}
+        return None
     user_id = session.get("course_materials_instructor")
     actor = account(store, user_id) if user_id else None
     version = session.get('course_materials_credential_version')
@@ -61,13 +119,19 @@ def bearer_token():
     return token if re.fullmatch(r'[A-Za-z0-9_-]{43}', token) else None
 
 
-def issue_token(store, user_id):
+def issue_token(store, user_id, *, author_session_id=None):
     token = secrets.token_urlsafe(32)
     ensure_accounts(store)
     with store.connect() as db:
-        db.execute('DELETE FROM instructor_tokens WHERE expires_at<=?', (time.time(),))
-        db.execute('INSERT INTO instructor_tokens VALUES (?,?,?)',
-                   (hashlib.sha256(token.encode()).hexdigest(), user_id, time.time() + 28800))
+        now = time.time()
+        token_hash = hashlib.sha256(token.encode()).hexdigest()
+        if author_session_id:
+            db.execute('DELETE FROM author_tokens WHERE expires_at<=?', (now,))
+            db.execute('INSERT INTO author_tokens VALUES (?,?,?,?,?)',
+                       (token_hash, user_id, author_session_id, author_password_version(), now + SESSION_SECONDS))
+        else:
+            db.execute('DELETE FROM instructor_tokens WHERE expires_at<=?', (now,))
+            db.execute('INSERT INTO instructor_tokens VALUES (?,?,?)', (token_hash, user_id, now + SESSION_SECONDS))
     return token
 
 
@@ -75,17 +139,27 @@ def revoke_token(store):
     token = bearer_token()
     if token:
         ensure_accounts(store)
-        with store.connect() as db: db.execute('DELETE FROM instructor_tokens WHERE token_hash=?', (hashlib.sha256(token.encode()).hexdigest(),))
+        token_hash = hashlib.sha256(token.encode()).hexdigest()
+        with store.connect() as db:
+            db.execute('DELETE FROM instructor_tokens WHERE token_hash=?', (token_hash,))
+            db.execute('DELETE FROM author_tokens WHERE token_hash=?', (token_hash,))
 
 
-def authenticate(store, email, password, ip):
+def authenticate(store, email, password, ip, *, allow_shared=False):
+    email = email.strip().lower()
+    shared_password = os.environ.get('PROMPTHIVE_AUTHOR_PASSWORD', '')
+    shared_match = bool(shared_password and hmac.compare_digest(password.encode(), shared_password.encode()))
     ensure_accounts(store)
     with store.connect() as db:
         blocked = db.execute("SELECT * FROM login_limits WHERE ip=?", (ip,)).fetchone()
         if blocked and blocked["blocked_until"] > time.time():
             raise MaterialError("Too many sign-in attempts. Try again in 15 minutes.", 429)
-        row = db.execute("SELECT * FROM instructors WHERE id=? AND active=1", (email.lower().strip(),)).fetchone()
-        valid = row and check_password_hash(row["password_hash"], password)
+        row = None
+        if shared_match:
+            valid = allow_shared and author_email_allowed(email)
+        else:
+            row = db.execute("SELECT * FROM instructors WHERE id=? AND active=1", (email,)).fetchone()
+            valid = row and check_password_hash(row["password_hash"], password)
         if not valid:
             failures = (blocked["failures"] if blocked and blocked["blocked_until"] > time.time() - 900 else 0) + 1
             db.execute("INSERT OR REPLACE INTO login_limits VALUES (?,?,?)", (ip, failures, time.time() + 900 if failures >= 5 else time.time()))
@@ -94,6 +168,9 @@ def authenticate(store, email, password, ip):
     if not valid:
         raise MaterialError("Email or password is incorrect.", 401)
     session.clear()
+    if shared_match:
+        return {'id': email, 'authorSessionId': uuid.uuid4().hex, 'active': True,
+                'admin': False, 'courses': []}
     session["course_materials_instructor"] = row["id"]
     session['course_materials_credential_version'] = hashlib.sha256(row['password_hash'].encode()).hexdigest()
     session.permanent = True
