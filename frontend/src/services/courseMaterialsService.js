@@ -41,7 +41,7 @@ export const publishMaterial = (id, review) => request(`/materials/${id}/publish
   reviewed: true, reviewVersion: review.version, compiledHash: review.compiledHash, approvalFingerprint: review.approvalFingerprint,
   baseManifestHash: review.baseManifestHash, baseCoursePlansHash: review.baseCoursePlansHash,
 } });
-export const signIn = (email, password) => request("/session", { method: "POST", body: { email, password, issueToken: true } });
+export const signIn = (email, password, allowAuthor = false) => request("/session", { method: "POST", body: { email, password, issueToken: true, allowAuthor } });
 export const signOut = () => request("/session", { method: "DELETE" });
 
 export async function uploadMaterial(file, metadata, onStage, { signal } = {}) {

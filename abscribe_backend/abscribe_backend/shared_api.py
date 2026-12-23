@@ -17,7 +17,7 @@ from pymongo.errors import PyMongoError
 import abscribe_backend.services.recipe_service as recipe_service
 from abscribe_backend.course_materials_api import authorize, get_store
 from abscribe_backend.services.course_materials import MaterialError
-from abscribe_backend.services.course_materials_auth import session_account
+from abscribe_backend.services.course_materials_auth import audit_author_request
 
 from abscribe_backend.models.authentication_models.user import Role, User
 from abscribe_backend.models.chunk import Chunk
@@ -84,11 +84,14 @@ def initialize_firestore(_state):
 def require_instructor():
     if request.method == 'OPTIONS': return None
     # The existing gate verifies session/account revocation, origin and CSRF header.
-    authorize()
+    author_library = request.path.startswith('/api/shared/api/prompt-library/')
+    authorize(allow_author=author_library or request.path == '/api/shared/identity')
     if request.content_length and request.content_length > 4 * 1024 * 1024:
         raise MaterialError('Shared request exceeds 4 MB.', 413)
     if not request.path.startswith('/api/shared/api/prompt-library/') and not os.environ.get('PROMPTHIVE_MONGO_URI'):
         raise MaterialError('Shared database is not configured.', 503)
+    if getattr(g, 'author_session_id', None) and request.endpoint == 'shared.archive_prompt_in_library':
+        raise MaterialError('An instructor account is required to archive a prompt.', 403)
     if '-admin-' in request.path or request.path.endswith('-vfr567uhfr'):
         if g.material_courses is not None:
             raise MaterialError('Administrator access is required.', 403)
@@ -96,6 +99,8 @@ def require_instructor():
         data = request.get_json(silent=True)
         if not isinstance(data, dict): raise MaterialError('A JSON object is required.')
         data['userId'] = g.material_user
+        if getattr(g, 'author_session_id', None):
+            data['userName'] = g.material_user
     lock=(get_store().directory/'shared-database.lock').open('a')
     try: fcntl.flock(lock,fcntl.LOCK_SH|fcntl.LOCK_NB)
     except BlockingIOError:
@@ -108,6 +113,9 @@ def require_instructor():
         if document is None: raise MaterialError('Document not found.', 404)
         if document.owner and g.material_courses is not None and document.owner.email != g.material_user:
             raise MaterialError('Document access denied.', 403)
+
+shared.after_request(audit_author_request)
+
 
 @shared.teardown_request
 def release_database_lock(_error):

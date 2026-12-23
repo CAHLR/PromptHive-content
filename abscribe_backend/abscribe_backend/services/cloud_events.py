@@ -4,31 +4,36 @@ import os
 import time
 
 logger = logging.getLogger(__name__)
-CONTEXT_FIELDS = {'userId', 'userName', 'spreadsheetId', 'lessonName', 'promptId',
+CONTEXT_FIELDS = {'userId', 'userName', 'authorEmail', 'authorSessionId', 'spreadsheetId', 'lessonName', 'promptId',
                   'scratchpadId', 'generationRunId', 'clientTimestamp', 'userPromptHash',
                   'userPromptText', 'batchNumber', 'useOriginalItemsAsTemplates',
                   'useGeneratedItemsAsTemplates'}
 
 
-def context(value, actor=None):
+def context(value, actor=None, session_id=None):
     result = {}
     if isinstance(value, dict):
         for key in CONTEXT_FIELDS:
             item = value.get(key)
             if isinstance(item, str): result[key] = item[:20000 if key == 'userPromptText' else 500]
             elif type(item) in (bool, int): result[key] = item
-    if actor: result['userId'] = actor[:255]
+    if actor:
+        result['userId'] = actor[:255]
+        result.pop('authorEmail', None)
+        result.pop('authorSessionId', None)
+        if session_id:
+            result.update(userName=actor[:255], authorEmail=actor[:255], authorSessionId=session_id[:32])
     return result
 
 
-def record(kind, *, started, payload, result=None, error=None, actor=None):
+def record(kind, *, started, payload, result=None, error=None, actor=None, session_id=None):
     if os.environ.get('PROMPTHIVE_EVENT_LOGGING') != 'firestore': return 'disabled'
     from . import event_logger
     event_logger.init()
     result = result if isinstance(result, dict) else {}
     # Preserve main's top-level link fields and cloud-specific nested context.
     nested = payload.get('loggingContext')
-    ctx = context({**payload, **(nested if isinstance(nested, dict) else {})}, actor)
+    ctx = context({**payload, **(nested if isinstance(nested, dict) else {})}, actor, session_id)
     try:
         common = dict(context=ctx, duration_ms=(time.monotonic() - started) * 1000, error=error)
         if kind == 'generation':
